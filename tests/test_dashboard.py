@@ -1,0 +1,95 @@
+import asyncio
+from datetime import datetime, timedelta, timezone
+import json
+from unittest.mock import AsyncMock
+
+from fastapi.testclient import TestClient
+import httpx
+import pytest
+
+from app import main
+
+@pytest.fixture
+def client():
+    return TestClient(main.app, base_url='http://localhost')
+
+def test_cross_site_commands_and_rebinding_are_rejected(client):
+    payload = {'entity_id': 'light.test', 'action': 'turn_off'}
+    assert client.post('/api/lights', json=payload).status_code == 403
+    assert client.post('/api/lights', json=payload, headers={
+        'X-Dashboard-Request': '1', 'Origin': 'https://untrusted.example'}).status_code == 403
+    assert client.get('/api/status', headers={'Host': 'untrusted.example'}).status_code == 403
+
+def test_disconnected_commands_do_not_reach_home_assistant(client, monkeypatch):
+    ha = AsyncMock(return_value={'connected': False, 'lights': []})
+    monkeypatch.setattr(main.monitor, 'ha_states', ha)
+    response = client.post('/api/lights', headers={'X-Dashboard-Request': '1'},
+                           json={'entity_id': 'light.test', 'action': 'turn_off'})
+    assert response.status_code == 409
+
+def test_light_command_is_limited_to_current_lights(client, monkeypatch):
+    monkeypatch.setattr(main.monitor, 'ha_states', AsyncMock(return_value={
+        'connected': True, 'lights': [{'entity_id': 'light.allowed'}]}))
+    sender = AsyncMock()
+    monkeypatch.setattr(main.monitor, 'client', sender)
+    response = client.post('/api/lights', headers={'X-Dashboard-Request': '1'},
+                           json={'entity_id': 'light.other', 'action': 'turn_off'})
+    assert response.status_code == 404
+    sender.post.assert_not_called()
+
+def test_light_action_payload_and_token_remain_server_side(client, monkeypatch):
+    monkeypatch.setattr(main, 'HA_TOKEN', 'private-test-value')
+    monkeypatch.setattr(main.monitor, 'ha_states', AsyncMock(return_value={
+        'connected': True, 'lights': [{'entity_id': 'light.allowed'}]}))
+    response = httpx.Response(200, json=[], request=httpx.Request('POST', 'http://homeassistant.local'))
+    sender = AsyncMock()
+    sender.post.return_value = response
+    monkeypatch.setattr(main.monitor, 'client', sender)
+    monkeypatch.setattr(main.monitor, 'sample', AsyncMock())
+    result = client.post('/api/lights', headers={'X-Dashboard-Request': '1'},
+        json={'entity_id': 'light.allowed', 'action': 'turn_on', 'brightness_pct': 45})
+    assert result.status_code == 200
+    assert 'private-test-value' not in result.text
+    kwargs = sender.post.call_args.kwargs
+    assert kwargs['json'] == {'entity_id': 'light.allowed', 'brightness_pct': 45}
+    assert kwargs['headers']['Authorization'] == 'Bearer private-test-value'
+
+def test_multiple_fabrics_do_not_double_count_a_bulb(monkeypatch):
+    monkeypatch.setattr(main, 'CONFIG', {'bulbs': []})
+    monitor = main.Monitor()
+    monitor.services = {'fabric1': {'server': 'bulb.local', 'kind': 'matter', 'addresses': ['fe80::1']},
+                        'fabric2': {'server': 'bulb.local', 'kind': 'matter', 'addresses': ['fe80::1']}}
+    assert len(monitor.devices()) == 1
+    assert monitor.devices()[0]['addresses'] == ['fe80::1']
+
+def test_snapshot_never_implies_discovered_bulbs_are_on(monkeypatch):
+    monkeypatch.setattr(main, 'CONFIG', {'bulbs': [{'hostname': 'bulb.local', 'name': 'Bulb'}]})
+    device = main.Monitor().devices()[0]
+    assert not device['discovered']
+    assert 'state' not in device
+
+def test_status_refuses_old_data(client, monkeypatch):
+    monkeypatch.setattr(main.monitor, 'snapshot', {
+        'updated_at': (datetime.now(timezone.utc)-timedelta(minutes=5)).isoformat()})
+    assert client.get('/api/status').status_code == 503
+
+def test_ha_attributes_are_allowlisted():
+    states = [{'entity_id': 'light.test', 'state': 'off', 'attributes': {
+        'friendly_name': 'Desk', 'private_custom_value': 'hidden'}},
+        {'entity_id': 'sensor.private', 'state': 'secret', 'attributes': {}}]
+    assert len(main.summarize_lights(states)) == 1
+    assert 'hidden' not in json.dumps(main.summarize_lights(states))
+
+def test_http_probe_rejects_captive_portal():
+    monitor = main.Monitor()
+    monitor.client = AsyncMock()
+    monitor.client.get.return_value = httpx.Response(200)
+    assert asyncio.run(monitor.http_probe('https://www.gstatic.com/generate_204', 204))['ok'] is False
+
+@pytest.mark.parametrize('payload', [
+    {'entity_id': 'switch.test', 'action': 'turn_off'},
+    {'entity_id': 'light.test', 'action': 'delete'},
+    {'entity_id': 'light.test', 'action': 'turn_on', 'brightness_pct': 101},
+])
+def test_invalid_command_is_rejected(client, payload):
+    assert client.post('/api/lights', json=payload, headers={'X-Dashboard-Request': '1'}).status_code == 422

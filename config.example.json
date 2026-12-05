@@ -1,0 +1,6 @@
+{
+  "home_name": "Home",
+  "gateway_url": "http://10.0.0.1/",
+  "bulbs": [],
+  "probe_interval_seconds": 10
+}
