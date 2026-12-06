@@ -52,6 +52,12 @@ The Mini metrics use host-visible `/proc` and network interfaces. The disk readi
 
 Stop with `docker compose down`. Local config and Home Assistant's VM disk remain intact.
 
+### LAN address without a port
+
+On this Mini, run `docker compose -f compose.yaml -f compose.lan.yaml up -d` to add Caddy on port 80. Open <http://ratnest.local/>. The proxy binds only to loopback and the Mini's configured LAN IPv4 address, preserves the dashboard's host/origin checks, and restarts with Docker. Set `DASHBOARD_ADVERTISE_IPV4` and allow `ratnest.local` in `DASHBOARD_ALLOWED_HOSTS` in `.env` before using this setup on another machine. Port 80 must be free.
+
+HTTPS is deferred. A `.local` name needs a locally trusted certificate; Let's Encrypt would need a domain we own. The dashboard remains LAN-only. To remove the proxy, run `docker compose -f compose.yaml -f compose.lan.yaml stop proxy` and `docker compose -f compose.yaml -f compose.lan.yaml rm -f proxy`; the original port 8090 still works.
+
 ## Connect Home Assistant
 
 1. Set up [Home Assistant OS in a KVM VM](https://www.home-assistant.io/installation/linux/). See [VM setup](docs/home-assistant.md).
@@ -81,13 +87,25 @@ Tests cover command restrictions, cross-origin requests and DNS rebinding, stale
 
 ## Boundaries and next steps
 
-- Bound to this computer by default. This home's local configuration enables LAN access at `http://ratnest.local:8090/` using multicast DNS. There is no dashboard login yet; use a trusted home LAN and don't port-forward it. Add authentication/TLS before broader access.
+- Bound to this computer by default. This home's local configuration enables LAN access at `http://ratnest.local/` through Caddy, with port 8090 still available. There is no dashboard login yet; use a trusted home LAN and don't port-forward it. Add authentication/TLS before broader access.
 - The local hostname is announced by the running dashboard. Devices must support mDNS and be on the same LAN; guest Wi-Fi or isolated/VLAN networks may not resolve it. The advertised Mini address should be reserved in DHCP before relying on it long term.
 - Network history is in memory, bounded to 360 samples. No invented 24-hour uptime numbers.
 - Internet checks make a small HTTPS request to Google's connectivity endpoint; DNS checks resolve `example.com`.
 - The gateway check only verifies its HTTP response. It doesn't scrape or store an admin login.
 - mDNS is discovery, not a device inventory or a reliable presence/security system.
 - HA tokens are currently loaded at startup. Rotate/revoke in Home Assistant and restart after editing `.env`.
-- Next: pair the bulbs, assign names/rooms, add persistent network history, then choose a supported router integration for traffic/device data.
+- Next: persistent network history and a supported router integration for traffic/device data. The four bulbs are paired and named.
 
 Home Assistant's [REST API](https://developers.home-assistant.io/docs/api/rest/) provides current state and service calls. This first version polls; an event subscription is a later improvement.
+
+## Ideas for later
+
+- More lights and a TV/desk LED strip.
+- Sonos Era 100, plus a Music page for now playing, volume, and favorites.
+- Light + music routines: Evening, Party, morning, bedtime.
+- Physical remote/button for scenes and All Off.
+- Presence sensor for automatic lighting.
+- Energy-monitoring plug to show the Mini's actual power use.
+- Reuse a tablet as a wall dashboard.
+
+Rough order: Sonos + strip, then a remote, then sensors. Check compatibility before buying; Zigbee gear would need an adapter. HTTPS can follow once we choose a domain or local certificate setup.
