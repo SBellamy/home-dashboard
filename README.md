@@ -58,6 +58,8 @@ Stop with `docker compose down`. Local config and Home Assistant's VM disk remai
 3. Create a long-lived token in your Home Assistant profile. Put its URL and token in the ignored `.env` as `HA_URL` and `HA_TOKEN`. The token stays on the backend; don't paste it into Git or chat.
 4. Restart the dashboard (`docker compose up -d --force-recreate` for Docker). Lights then come from Home Assistant, with their actual entity names and state.
 
+Docker doesn't include the host's `.local` name resolver. For a local HTTP Home Assistant URL, optionally set `HA_MDNS_SERVER` to the exact server hostname advertised by that instance's `_home-assistant._tcp` record. The backend then follows that selected server's private IPv4 address and advertised port. It never chooses another instance automatically. HTTPS keeps the original hostname so TLS verification stays intact. Alternatively use a reserved LAN IP in `HA_URL`.
+
 ## Checks
 
 ```bash

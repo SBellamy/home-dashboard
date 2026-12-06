@@ -10,7 +10,7 @@ from pathlib import Path
 import re
 import socket
 import time
-from urllib.parse import urlparse
+from urllib.parse import urlparse, urlunparse
 
 import httpx
 import psutil
@@ -34,20 +34,30 @@ def load_config():
 CONFIG = load_config()
 HA_URL = os.environ.get('HA_URL', 'http://homeassistant.local:8123').rstrip('/')
 HA_TOKEN = os.environ.get('HA_TOKEN', '')
+HA_MDNS_SERVER = os.environ.get('HA_MDNS_SERVER', '').lower().rstrip('.')
 SERVICES = ['_matter._tcp.local.', '_home-assistant._tcp.local.']
 
 def now():
     return datetime.now(timezone.utc).isoformat()
 
+def kelvin_bound(value, default):
+    # Some Matter bulbs report nonsensical white-temperature metadata (e.g. 15 K).
+    # Keep sliders inside the command API's accepted range.
+    if not isinstance(value, (int, float)):
+        return default
+    return max(1000, min(10000, int(value)))
+
 def summarize_lights(states):
     """Allowlist public light data. Never return HA's full entity attributes."""
     return [{
-        'entity_id': x['entity_id'], 'name': x.get('attributes', {}).get('friendly_name', x['entity_id']),
+        'entity_id': x['entity_id'], 'name': x.get('attributes', {}).get('friendly_name', x['entity_id']).strip(),
         'state': x['state'], 'brightness': x.get('attributes', {}).get('brightness'),
         'rgb_color': x.get('attributes', {}).get('rgb_color'),
+        'color_temp_kelvin': x.get('attributes', {}).get('color_temp_kelvin'),
         'supported_color_modes': x.get('attributes', {}).get('supported_color_modes', []),
-        'min_color_temp_kelvin': x.get('attributes', {}).get('min_color_temp_kelvin', 2000),
-        'max_color_temp_kelvin': x.get('attributes', {}).get('max_color_temp_kelvin', 6500),
+        'min_color_temp_kelvin': kelvin_bound(x.get('attributes', {}).get('min_color_temp_kelvin'), 2000),
+        'max_color_temp_kelvin': max(kelvin_bound(x.get('attributes', {}).get('min_color_temp_kelvin'), 2000),
+            kelvin_bound(x.get('attributes', {}).get('max_color_temp_kelvin'), 6500)),
     } for x in states if x.get('entity_id', '').startswith('light.')]
 
 class Monitor:
@@ -105,13 +115,35 @@ class Monitor:
         if not HA_TOKEN:
             return {'connected': False, 'reason': 'setup', 'lights': [], 'url': HA_URL}
         try:
-            r = await self.client.get(HA_URL + '/api/states', headers={'Authorization': f'Bearer {HA_TOKEN}'})
+            r = await self.client.get(self.ha_endpoint() + '/api/states', headers={'Authorization': f'Bearer {HA_TOKEN}'})
             if r.status_code in (401, 403):
                 return {'connected': False, 'reason': 'credentials', 'lights': [], 'url': HA_URL}
             r.raise_for_status()
             return {'connected': True, 'reason': None, 'lights': summarize_lights(r.json()), 'url': HA_URL}
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             return {'connected': False, 'reason': 'unreachable', 'lights': [], 'url': HA_URL}
+
+    def ha_endpoint(self):
+        """Resolve only the explicitly selected HA server, without a host NSS module.
+
+        Keep HTTPS on its original hostname for certificate verification. Never
+        pick an arbitrary HA instance that happens to advertise on the LAN.
+        """
+        parsed = urlparse(HA_URL)
+        if parsed.scheme != 'http' or not HA_MDNS_SERVER:
+            return HA_URL
+        for service in self.services.values():
+            if service['kind'] != 'homeassistant' or service['server'].lower().rstrip('.') != HA_MDNS_SERVER:
+                continue
+            for address in service['addresses']:
+                try:
+                    ip = ipaddress.IPv4Address(address)
+                except ipaddress.AddressValueError:
+                    continue
+                if ip.is_private and not ip.is_loopback and not ip.is_unspecified and not ip.is_link_local:
+                    port = parsed.port or service['port']
+                    return urlunparse(parsed._replace(netloc=f'{ip}:{port}')).rstrip('/')
+        return HA_URL
 
     def devices(self):
         # A bulb may advertise multiple Matter fabrics. Deduplicate by hostname.
@@ -275,7 +307,7 @@ async def command_light(command: LightCommand):
     if command.rgb_color and command.color_temp_kelvin:
         raise HTTPException(422, 'Choose color or white temperature.')
     try:
-        r = await monitor.client.post(HA_URL + '/api/services/light/' + command.action,
+        r = await monitor.client.post(monitor.ha_endpoint() + '/api/services/light/' + command.action,
             headers={'Authorization': f'Bearer {HA_TOKEN}'}, json=payload)
         r.raise_for_status()
     except httpx.HTTPError:

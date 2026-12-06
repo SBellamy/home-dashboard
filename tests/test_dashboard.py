@@ -80,6 +80,34 @@ def test_ha_attributes_are_allowlisted():
     assert len(main.summarize_lights(states)) == 1
     assert 'hidden' not in json.dumps(main.summarize_lights(states))
 
+def test_matter_temperature_metadata_stays_inside_command_contract():
+    states = [{'entity_id': 'light.bulb', 'state': 'on', 'attributes': {
+        'friendly_name': 'Ceiling 3 ', 'min_color_temp_kelvin': 15,
+        'max_color_temp_kelvin': 6535}}]
+    light = main.summarize_lights(states)[0]
+    assert light['name'] == 'Ceiling 3'
+    for field in ['min_color_temp_kelvin', 'max_color_temp_kelvin']:
+        main.LightCommand(entity_id='light.bulb', action='turn_on', color_temp_kelvin=light[field])
+
+def test_ha_discovery_uses_only_selected_private_server(monkeypatch):
+    monkeypatch.setattr(main, 'HA_URL', 'http://homeassistant.local')
+    monkeypatch.setattr(main, 'HA_MDNS_SERVER', 'selected.local')
+    monitor = main.Monitor()
+    monitor.services = {'other': {'kind': 'homeassistant', 'server': 'other.local', 'port': 80,
+                                 'addresses': ['10.0.0.20']}}
+    assert monitor.ha_endpoint() == 'http://homeassistant.local'
+    monitor.services['chosen'] = {'kind': 'homeassistant', 'server': 'selected.local', 'port': 8123,
+                                  'addresses': ['8.8.8.8', '127.0.0.1', '10.0.0.42']}
+    assert monitor.ha_endpoint() == 'http://10.0.0.42:8123'
+
+def test_https_discovery_preserves_certificate_hostname(monkeypatch):
+    monkeypatch.setattr(main, 'HA_URL', 'https://homeassistant.local')
+    monkeypatch.setattr(main, 'HA_MDNS_SERVER', 'selected.local')
+    monitor = main.Monitor()
+    monitor.services = {'chosen': {'kind': 'homeassistant', 'server': 'selected.local', 'port': 443,
+                                   'addresses': ['10.0.0.42']}}
+    assert monitor.ha_endpoint() == 'https://homeassistant.local'
+
 def test_http_probe_rejects_captive_portal():
     monitor = main.Monitor()
     monitor.client = AsyncMock()
