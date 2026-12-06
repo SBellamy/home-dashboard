@@ -20,6 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from zeroconf import IPVersion, ServiceInfo, ServiceStateChange, NonUniqueNameException
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+from .scenes import BY_KEY, summarize_scenes
 
 ROOT = Path(__file__).resolve().parents[1]
 for line in (ROOT / '.env').read_text().splitlines() if (ROOT / '.env').exists() else []:
@@ -119,7 +120,9 @@ class Monitor:
             if r.status_code in (401, 403):
                 return {'connected': False, 'reason': 'credentials', 'lights': [], 'url': HA_URL}
             r.raise_for_status()
-            return {'connected': True, 'reason': None, 'lights': summarize_lights(r.json()), 'url': HA_URL}
+            states = r.json()
+            return {'connected': True, 'reason': None, 'lights': summarize_lights(states),
+                    'scenes': summarize_scenes(states), 'url': HA_URL}
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             return {'connected': False, 'reason': 'unreachable', 'lights': [], 'url': HA_URL}
 
@@ -293,6 +296,28 @@ class LightCommand(BaseModel):
     brightness_pct: int | None = Field(default=None, ge=1, le=100)
     rgb_color: tuple[int, int, int] | None = None
     color_temp_kelvin: int | None = Field(default=None, ge=1000, le=10000)
+
+class SceneCommand(BaseModel):
+    scene_id: str = Field(pattern=r'^[a-z][a-z0-9_]{0,40}$')
+
+@app.post('/api/scenes')
+async def activate_scene(command: SceneCommand):
+    if command.scene_id not in BY_KEY:
+        raise HTTPException(404, 'Scene not found.')
+    ha = await monitor.ha_states()
+    if not ha['connected']:
+        raise HTTPException(409, 'Connect Home Assistant before activating scenes.')
+    scene = next((s for s in ha.get('scenes', []) if s['key'] == command.scene_id and s['available']), None)
+    if not scene:
+        raise HTTPException(409, 'This scene has not been saved in Home Assistant yet.')
+    try:
+        r = await monitor.client.post(monitor.ha_endpoint() + '/api/services/scene/turn_on',
+            headers={'Authorization': f'Bearer {HA_TOKEN}'}, json={'entity_id': scene['entity_id']})
+        r.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(502, 'Home Assistant could not activate the scene.') from None
+    await monitor.sample()
+    return {'ok': True, 'name': scene['name']}
 
 @app.post('/api/lights')
 async def command_light(command: LightCommand):

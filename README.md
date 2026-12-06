@@ -10,7 +10,8 @@ Built with Python, FastAPI, and a small HTML/CSS/JS frontend. Home Assistant han
 - CPU, memory, storage, uptime, and active network interfaces.
 - Local Matter discovery, deduplicated across controllers.
 - Connection-change history while the app runs.
-- Home Assistant light controls: power, brightness, supported colors/white temperature, and three presets.
+- A dedicated Lights page with power, brightness, color, and white-temperature controls.
+- Twenty persistent Home Assistant scenes, with Everyday / Colors / Color mixes filters. Overview shortcuts activate the same scenes.
 - Responsive dark UI with clear unpaired, unavailable, and stale states.
 
 The lights need pairing and a Home Assistant connection before controls work. Discovery alone doesn't reveal whether a light is on. Router Wi-Fi signal strength, complete connected-device inventory, and traffic usage are not live integrations yet.
@@ -59,6 +60,14 @@ Stop with `docker compose down`. Local config and Home Assistant's VM disk remai
 4. Restart the dashboard (`docker compose up -d --force-recreate` for Docker). Lights then come from Home Assistant, with their actual entity names and state.
 
 Docker doesn't include the host's `.local` name resolver. For a local HTTP Home Assistant URL, optionally set `HA_MDNS_SERVER` to the exact server hostname advertised by that instance's `_home-assistant._tcp` record. The backend then follows that selected server's private IPv4 address and advertised port. It never chooses another instance automatically. HTTPS keeps the original hostname so TLS verification stays intact. Alternatively use a reserved LAN IP in `HA_URL`.
+
+## Lighting scenes
+
+After pairing your bulbs, run `.venv/bin/python scripts/install-scenes.py` from the Mini. It saves the starter library through Home Assistant's scene-editor API into its persistent `scenes.yaml`; it does not activate the lights. Existing scene IDs are kept so later edits in Home Assistant aren't overwritten. The installer's intended target list is recorded in ignored `data/scene-install.json`.
+
+Scenes include Evening, Focus, Reading, Daylight, Cozy, Movie night, Nightlight, Unwind, Green, Forest, Blue, Purple, Pink, Red, Amber, Party, Sunset, Ocean, Aurora, and Cyberpunk.
+
+The app activates the resulting native scene entity with `scene.turn_on`. Party and the other mixes set different fixed colors across the bulbs. There is no flashing loop. Scenes are available to Home Assistant dashboards and automations and remain after dashboard restarts. You can edit them in Home Assistant's scene editor. The app matches their stable configuration IDs, so entity-name collisions don't select the wrong scene. “Last used” shows the native activation timestamp, not a claim that the lights still match the scene.
 
 ## Checks
 

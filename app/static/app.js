@@ -12,7 +12,8 @@ const icon = (name) => `<svg aria-hidden="true"><use href="#${name}"/></svg>`;
 let current = null,
   fetching = false,
   sending = false,
-  toastTimer;
+  toastTimer,
+  sceneCategory = "All";
 function text(id, value) {
   $(id).textContent = value;
 }
@@ -33,7 +34,9 @@ function clock() {
 clock();
 setInterval(clock, 1000);
 function navigate() {
-  const page = ["overview", "network", "setup"].includes(location.hash.slice(1))
+  const page = ["overview", "lights", "network", "setup"].includes(
+    location.hash.slice(1),
+  )
     ? location.hash.slice(1)
     : "overview";
   document
@@ -87,7 +90,7 @@ function lightsHTML(data) {
             ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(m),
           ),
           dim = modes.some((m) => m !== "onoff");
-        return `<article class="light-card ${on ? "is-on" : ""}" data-entity="${escapeHTML(light.entity_id)}"><div class="light-card-top"><span class="bulb-icon">${icon("bulb")}</span><button class="power-button" data-toggle="${on ? "turn_off" : "turn_on"}" aria-label="Turn ${on ? "off" : "on"} ${escapeHTML(light.name)}" ${available ? "" : "disabled"}>${icon("power")}</button></div><h3>${escapeHTML(light.name)}</h3><p class="light-status">${available ? (on ? "On" : "Off") : "Unavailable"}</p><div class="light-controls">${dim ? `<input type="range" min="1" max="100" value="${Math.max(1, pct)}" data-brightness aria-label="Brightness for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}><span class="brightness-label">${pct}%</span>` : ""}${rgb ? `<label>Color <input type="color" value="${color}" data-color aria-label="Color for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}></label>` : ""}${modes.includes("color_temp") ? `<label>White <input type="range" min="${light.min_color_temp_kelvin}" max="${light.max_color_temp_kelvin}" value="2700" data-temperature aria-label="White temperature for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}></label>` : ""}</div></article>`;
+        return `<article class="light-card ${on ? "is-on" : ""}" data-entity="${escapeHTML(light.entity_id)}"><div class="light-card-top"><span class="bulb-icon">${icon("bulb")}</span><button class="power-button" data-toggle="${on ? "turn_off" : "turn_on"}" aria-label="Turn ${on ? "off" : "on"} ${escapeHTML(light.name)}" ${available ? "" : "disabled"}>${icon("power")}</button></div><h3>${escapeHTML(light.name)}</h3><p class="light-status">${available ? (on ? "On" : "Off") : "Unavailable"}</p><div class="light-controls">${dim ? `<input type="range" min="1" max="100" value="${Math.max(1, pct)}" data-brightness aria-label="Brightness for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}><span class="brightness-label">${pct}%</span>` : ""}${rgb ? `<label>Color <input type="color" value="${color}" data-color aria-label="Color for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}></label>` : ""}${modes.includes("color_temp") ? `<label>White <input type="range" min="${light.min_color_temp_kelvin}" max="${light.max_color_temp_kelvin}" value="${Math.max(light.min_color_temp_kelvin, Math.min(light.max_color_temp_kelvin, light.color_temp_kelvin || 2700))}" data-temperature aria-label="White temperature for ${escapeHTML(light.name)}" ${available ? "" : "disabled"}></label>` : ""}</div></article>`;
       })
       .join("");
   if (ha.connected)
@@ -187,13 +190,20 @@ function render(data) {
   $("network-probes").innerHTML = probes;
   if (!sending && !$("lights-grid").contains(document.activeElement))
     $("lights-grid").innerHTML = lightsHTML(data);
+  renderLightsPage(data);
   const controllable =
     ha.connected &&
     ha.lights.some((x) => !["unavailable", "unknown"].includes(x.state));
   $("all-off").disabled = !controllable || sending;
   document
     .querySelectorAll("[data-preset]")
-    .forEach((b) => (b.disabled = !controllable || sending));
+    .forEach(
+      (b) =>
+        (b.disabled =
+          !controllable ||
+          sending ||
+          !ha.scenes?.some((s) => s.key === b.dataset.preset && s.available)),
+    );
   $("pairing-note").hidden = ha.connected && ha.lights.length > 0;
   text(
     "lights-caption",
@@ -295,7 +305,7 @@ async function refresh() {
       $("all-off").disabled = true;
       document
         .querySelectorAll(
-          "#lights-grid button, #lights-grid input, [data-preset]",
+          "#lights-grid button, #lights-grid input, #full-lights-grid button, #full-lights-grid input, [data-preset], [data-scene], #lights-on, #lights-off",
         )
         .forEach((el) => (el.disabled = true));
     }
@@ -334,67 +344,172 @@ async function sendAll(jobs, message) {
     await refresh();
   }
 }
-$("lights-grid").addEventListener("click", (e) => {
-  const btn = e.target.closest("[data-toggle]");
-  if (!btn || btn.disabled) return;
-  const entity = btn.closest("[data-entity]").dataset.entity;
-  sendAll(
-    [{ entity_id: entity, action: btn.dataset.toggle }],
-    "Light updated.",
-  );
-});
-$("lights-grid").addEventListener("input", (e) => {
-  if (e.target.matches("[data-brightness]"))
-    e.target.nextElementSibling.textContent = `${e.target.value}%`;
-});
-$("lights-grid").addEventListener("change", (e) => {
-  const input = e.target,
-    card = input.closest("[data-entity]");
-  if (!card) return;
-  const payload = { entity_id: card.dataset.entity, action: "turn_on" };
-  if (input.matches("[data-brightness]"))
-    payload.brightness_pct = Number(input.value);
-  else if (input.matches("[data-color]"))
-    payload.rgb_color = [1, 3, 5].map((i) =>
-      parseInt(input.value.slice(i, i + 2), 16),
+function bindLightControls(grid) {
+  grid.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-toggle]");
+    if (!btn || btn.disabled) return;
+    sendAll(
+      [
+        {
+          entity_id: btn.closest("[data-entity]").dataset.entity,
+          action: btn.dataset.toggle,
+        },
+      ],
+      "Light updated.",
     );
-  else if (input.matches("[data-temperature]"))
-    payload.color_temp_kelvin = Number(input.value);
-  else return;
-  sendAll([payload], "Light updated.");
-});
-$("all-off").addEventListener("click", () =>
+  });
+  grid.addEventListener("input", (e) => {
+    if (e.target.matches("[data-brightness]"))
+      e.target.nextElementSibling.textContent = `${e.target.value}%`;
+  });
+  grid.addEventListener("change", (e) => {
+    const input = e.target,
+      card = input.closest("[data-entity]");
+    if (!card) return;
+    const payload = { entity_id: card.dataset.entity, action: "turn_on" };
+    if (input.matches("[data-brightness]"))
+      payload.brightness_pct = Number(input.value);
+    else if (input.matches("[data-color]"))
+      payload.rgb_color = [1, 3, 5].map((i) =>
+        parseInt(input.value.slice(i, i + 2), 16),
+      );
+    else if (input.matches("[data-temperature]"))
+      payload.color_temp_kelvin = Number(input.value);
+    else return;
+    sendAll([payload], "Light updated.");
+  });
+}
+bindLightControls($("lights-grid"));
+bindLightControls($("full-lights-grid"));
+function allLights(action) {
+  if (!current) return;
   sendAll(
     current.homeassistant.lights
       .filter((l) => !["unavailable", "unknown"].includes(l.state))
-      .map((l) => ({ entity_id: l.entity_id, action: "turn_off" })),
-    "Lights off.",
-  ),
-);
-document.querySelectorAll("[data-preset]").forEach((button) =>
-  button.addEventListener("click", () => {
-    const preset = button.dataset.preset;
-    const jobs = current.homeassistant.lights
-      .filter((l) => !["unavailable", "unknown"].includes(l.state))
-      .map((l) => {
-        const p = { entity_id: l.entity_id, action: "turn_on" },
-          m = l.supported_color_modes || [];
-        if (m.some((x) => x !== "onoff"))
-          p.brightness_pct =
-            preset === "focus" ? 90 : preset === "evening" ? 45 : 25;
-        if (
-          preset === "relax" &&
-          m.some((x) => ["rgb", "rgbw", "rgbww", "hs", "xy"].includes(x))
+      .map((l) => ({ entity_id: l.entity_id, action })),
+    action === "turn_on" ? "Lights on." : "Lights off.",
+  );
+}
+$("all-off").addEventListener("click", () => allLights("turn_off"));
+$("lights-off").addEventListener("click", () => allLights("turn_off"));
+$("lights-on").addEventListener("click", () => allLights("turn_on"));
+function renderLightsPage(data, forceLibrary = false) {
+  const ha = data.homeassistant,
+    lights = ha.lights || [],
+    scenes = ha.scenes || [];
+  const available =
+    ha.connected &&
+    lights.some((l) => !["unavailable", "unknown"].includes(l.state));
+  text(
+    "full-lights-caption",
+    ha.connected
+      ? `${lights.length} lights connected. Make the room yours.`
+      : "Connect Home Assistant to bring your lights here.",
+  );
+  text(
+    "light-count",
+    ha.connected
+      ? `${lights.filter((l) => l.state === "on").length} OF ${lights.length} ON`
+      : "NOT CONNECTED",
+  );
+  for (const id of ["lights-on", "lights-off"])
+    $(id).disabled = !available || sending;
+  if (!sending && !$("full-lights-grid").contains(document.activeElement))
+    $("full-lights-grid").innerHTML = lightsHTML(data);
+  const ready = scenes.filter((s) => s.available).length;
+  text(
+    "scene-library-status",
+    ready
+      ? "Saved in Home Assistant. Ready from here."
+      : "The scene library needs a Home Assistant connection.",
+  );
+  text("scene-total", `${ready} scenes`);
+  if (!forceLibrary && $("scene-library").contains(document.activeElement))
+    return;
+  const filtered = scenes.filter(
+    (s) => sceneCategory === "All" || s.category === sceneCategory,
+  );
+  const latest = scenes
+    .filter(
+      (s) => s.last_activated && Number.isFinite(Date.parse(s.last_activated)),
+    )
+    .sort(
+      (a, b) => Date.parse(b.last_activated) - Date.parse(a.last_activated),
+    )[0];
+  $("scene-library").innerHTML = filtered.length
+    ? filtered
+        .map(
+          (scene) =>
+            `<button class="scene-card" data-scene="${escapeHTML(scene.key)}" ${!scene.available || !available || sending ? "disabled" : ""} aria-label="Activate ${escapeHTML(scene.name)}"><span class="scene-art" data-palette="${escapeHTML(scene.colors.join(","))}" aria-hidden="true"><span class="scene-swatch-row">${scene.colors.map((c) => `<span data-swatch="${escapeHTML(c)}"></span>`).join("")}</span>${latest?.key === scene.key ? '<span class="last-used">Last used</span>' : ""}</span><span class="scene-card-copy"><strong>${escapeHTML(scene.name)}</strong><span>${escapeHTML(scene.description)}</span></span></button>`,
         )
-          p.rgb_color = [151, 108, 223];
-        else if (m.includes("color_temp"))
-          p.color_temp_kelvin = Math.max(
-            l.min_color_temp_kelvin,
-            Math.min(l.max_color_temp_kelvin, preset === "focus" ? 4000 : 2700),
-          );
-        return p;
-      });
-    sendAll(jobs, `${button.textContent.trim()} set.`);
+        .join("")
+    : '<div class="empty-card">Scenes will appear here when Home Assistant is connected.</div>';
+  document.querySelectorAll("[data-palette]").forEach((el) => {
+    const colors = el.dataset.palette.split(",");
+    el.style.background = `linear-gradient(125deg, ${[colors[0], ...colors, colors.at(-1)].join(", ")})`;
+  });
+  document
+    .querySelectorAll("[data-swatch]")
+    .forEach((el) => (el.style.background = el.dataset.swatch));
+}
+async function activateScene(key) {
+  if (sending || !current) return;
+  const scene = current.homeassistant.scenes?.find(
+    (s) => s.key === key && s.available,
+  );
+  if (!scene) {
+    toast("This scene isn't ready in Home Assistant yet.");
+    return;
+  }
+  sending = true;
+  document
+    .querySelectorAll("[data-scene], [data-preset], #lights-on, #lights-off")
+    .forEach((el) => (el.disabled = true));
+  try {
+    const response = await fetch("/api/scenes", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Dashboard-Request": "1",
+      },
+      body: JSON.stringify({ scene_id: key }),
+    });
+    const result = await response.json();
+    if (!response.ok)
+      throw new Error(
+        typeof result.detail === "string"
+          ? result.detail
+          : "Could not activate the scene.",
+      );
+    toast(`${scene.name} set.`);
+  } catch (error) {
+    toast(error.message || "Could not activate the scene.");
+  } finally {
+    sending = false;
+    await refresh();
+    if (current) renderLightsPage(current, true);
+  }
+}
+document
+  .querySelectorAll("[data-preset]")
+  .forEach((button) =>
+    button.addEventListener("click", () =>
+      activateScene(button.dataset.preset),
+    ),
+  );
+$("scene-library").addEventListener("click", (e) => {
+  const button = e.target.closest("[data-scene]");
+  if (button && !button.disabled) activateScene(button.dataset.scene);
+});
+document.querySelectorAll("[data-category]").forEach((button) =>
+  button.addEventListener("click", () => {
+    sceneCategory = button.dataset.category;
+    document.querySelectorAll("[data-category]").forEach((el) => {
+      const selected = el === button;
+      el.classList.toggle("selected", selected);
+      el.setAttribute("aria-pressed", String(selected));
+    });
+    if (current) renderLightsPage(current, true);
   }),
 );
 refresh();
