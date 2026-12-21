@@ -13,6 +13,8 @@ services:
     env_file: .env
     volumes:
       - ./config.local.json:/app/config.local.json:ro
+      # Connection events and per-check miss log survive restarts (create the folder first).
+      - ./data/dashboard:/app/data/dashboard
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8090/api/health', timeout=3)"]
       interval: 30s

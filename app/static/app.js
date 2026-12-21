@@ -69,7 +69,7 @@ function duration(seconds) {
 }
 function probeHTML(key, probe) {
   const names = { gateway: "Gateway", internet: "Internet", dns: "DNS" };
-  return `<div class="probe">${icon(key === "gateway" ? "network" : key === "internet" ? "globe" : "server")}<div><strong>${names[key]}</strong><small>${escapeHTML(probe.detail)}</small></div><span class="probe-result ${probe.ok ? "" : "failed"}">${probe.ok ? `${probe.latency_ms} ms` : "Check failed"}</span></div>`;
+  return `<div class="probe">${icon(key === "gateway" ? "network" : key === "internet" ? "globe" : "server")}<div><strong>${names[key]}</strong><small>${escapeHTML(probe.detail)}</small></div><span class="probe-result ${probe.ok ? "" : "failed"}">${probe.ok ? (probe.retrying ? "Retrying" : `${probe.latency_ms} ms`) : "Check failed"}</span></div>`;
 }
 function lightsHTML(data) {
   const ha = data.homeassistant;

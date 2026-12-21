@@ -109,3 +109,7 @@ Home Assistant's [REST API](https://developers.home-assistant.io/docs/api/rest/)
 - Reuse a tablet as a wall dashboard.
 
 Rough order: Sonos + strip, then a remote, then sensors. Check compatibility before buying; Zigbee gear would need an adapter. HTTPS can follow once we choose a domain or local certificate setup.
+
+## Connection checks and history
+
+The gateway, internet and DNS checks run every `probe_interval_seconds`. A check is reported as failed only after `failures_before_alert` misses in a row (default 3). Until then the card shows "Retrying" with the reason. Failure events record why the check failed (timed out, refused, HTTP status) and how long the outage lasted. They are saved to `data/dashboard/events.json`, so a restart keeps them. Every individual miss, including ones below the threshold, is appended to `data/dashboard/probe-misses.jsonl`, which rotates at about 1 MB. Use that file to line up short blips with router or Wi-Fi logs. Create `data/dashboard/` before the first `docker compose up`. Otherwise Docker creates it as root and the dashboard can't write to it.

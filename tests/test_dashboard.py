@@ -137,3 +137,45 @@ def test_matter_server_is_labelled_not_counted_as_light(monkeypatch):
     server = by_id['525400a918040000.local']
     assert (server['name'], server['role'], server['last_known_ipv4']) == ('Matter Server', 'matter-server', '10.0.0.209')
     assert by_id['stranger.local']['role'] == 'unknown'
+
+def _probe(ok, detail='Responding'):
+    return {'ok': ok, 'latency_ms': 5 if ok else None, 'detail': detail}
+
+def test_single_miss_is_retrying_not_an_outage(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(main, 'FAILS_BEFORE_ALERT', 3)
+    monitor = main.Monitor()
+    monitor.debounce({'gateway': _probe(True)})
+    checks = monitor.debounce({'gateway': _probe(False, 'Timed out')})
+    assert checks['gateway']['ok'] is True and checks['gateway']['retrying']
+    assert 'Timed out' in checks['gateway']['detail']
+    assert not monitor.events
+    assert (tmp_path / 'probe-misses.jsonl').read_text().count('Timed out') == 1
+
+def test_consecutive_misses_raise_event_with_reason_and_duration(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(main, 'FAILS_BEFORE_ALERT', 3)
+    monitor = main.Monitor()
+    monitor.debounce({'gateway': _probe(True)})
+    for _ in range(3):
+        checks = monitor.debounce({'gateway': _probe(False, 'Connection refused')})
+    assert checks['gateway']['ok'] is False
+    failed = monitor.events[0]
+    assert failed['ok'] is False and failed['reason'] == 'Connection refused'
+    assert '3 misses' in failed['message']
+    monitor.debounce({'gateway': _probe(True)})
+    assert monitor.events[0]['message'].startswith('Connection restored after ')
+
+def test_events_survive_restart(monkeypatch, tmp_path):
+    monkeypatch.setattr(main, 'STATE_DIR', tmp_path)
+    monkeypatch.setattr(main, 'FAILS_BEFORE_ALERT', 1)
+    first = main.Monitor()
+    first.debounce({'dns': _probe(True)})
+    first.debounce({'dns': _probe(False, 'Lookup failed')})
+    assert main.Monitor().events[0]['reason'] == 'Lookup failed'
+
+def test_http_probe_reports_timeout():
+    monitor = main.Monitor()
+    monitor.client = AsyncMock()
+    monitor.client.get.side_effect = httpx.ReadTimeout('slow')
+    assert asyncio.run(monitor.http_probe('http://10.0.0.1/'))['detail'] == 'Timed out'

@@ -9,7 +9,9 @@ import os
 from pathlib import Path
 import re
 import socket
+import sys
 import time
+import traceback
 from urllib.parse import urlparse, urlunparse
 
 import httpx
@@ -37,6 +39,55 @@ HA_URL = os.environ.get('HA_URL', 'http://homeassistant.local:8123').rstrip('/')
 HA_TOKEN = os.environ.get('HA_TOKEN', '')
 HA_MDNS_SERVER = os.environ.get('HA_MDNS_SERVER', '').lower().rstrip('.')
 SERVICES = ['_matter._tcp.local.', '_home-assistant._tcp.local.']
+# A check is reported as failed only after this many misses in a row; single
+# slow samples (common on the gateway's admin page) show as "retrying".
+FAILS_BEFORE_ALERT = max(1, int(CONFIG.get('failures_before_alert', 3)))
+STATE_DIR = Path(os.environ.get('DASHBOARD_STATE_DIR', ROOT / 'data' / 'dashboard'))
+MISS_LOG_MAX_BYTES = 1_000_000
+
+def log(message):
+    print(f'{now()} {message}', file=sys.stderr, flush=True)
+
+def load_events():
+    try:
+        events = json.loads((STATE_DIR / 'events.json').read_text())
+        return [e for e in events if isinstance(e, dict)] if isinstance(events, list) else []
+    except (OSError, ValueError):
+        return []
+
+def save_events(events):
+    """Persist connection events so a restart doesn't erase the outage history."""
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        tmp = STATE_DIR / 'events.json.tmp'
+        tmp.write_text(json.dumps(list(events)))
+        tmp.replace(STATE_DIR / 'events.json')
+    except OSError as exc:
+        log(f'Could not save events to {STATE_DIR}: {exc}')
+
+def record_miss(key, probe, misses):
+    """Log every failed sample, including ones below the alert threshold."""
+    log(f'{key} check missed ({misses} in a row): {probe["detail"]}')
+    try:
+        STATE_DIR.mkdir(parents=True, exist_ok=True)
+        path = STATE_DIR / 'probe-misses.jsonl'
+        if path.exists() and path.stat().st_size > MISS_LOG_MAX_BYTES:
+            path.replace(path.with_suffix('.jsonl.1'))
+        with path.open('a') as f:
+            f.write(json.dumps({'time': now(), 'check': key, 'detail': probe['detail'],
+                                'consecutive': misses}) + '\n')
+    except OSError:
+        pass
+
+def describe_duration(seconds):
+    seconds = int(round(seconds))
+    if seconds < 60:
+        return f'{seconds} s'
+    minutes, seconds = divmod(seconds, 60)
+    if minutes < 60:
+        return f'{minutes} min {seconds} s' if seconds else f'{minutes} min'
+    hours, minutes = divmod(minutes, 60)
+    return f'{hours} h {minutes} min'
 
 def now():
     return datetime.now(timezone.utc).isoformat()
@@ -65,7 +116,10 @@ class Monitor:
     def __init__(self):
         self.started = time.time()
         self.history = deque(maxlen=360)
-        self.events = deque(maxlen=30)
+        self.events = deque(load_events(), maxlen=100)
+        self.misses = {}
+        self.down_since = {}
+        self.reported = {}
         self.services = {}
         self.discovery_error = None
         self.resolving = set()
@@ -101,6 +155,11 @@ class Monitor:
             ok = r.status_code == expected if expected else 200 <= r.status_code < 400
             return {'ok': ok, 'latency_ms': round((time.monotonic()-start)*1000),
                     'detail': 'Responding' if ok else f'HTTP {r.status_code}'}
+        except httpx.TimeoutException:
+            return {'ok': False, 'latency_ms': None, 'detail': 'Timed out'}
+        except httpx.ConnectError as exc:
+            refused = 'refused' in str(exc).lower()
+            return {'ok': False, 'latency_ms': None, 'detail': 'Connection refused' if refused else 'Not reachable'}
         except httpx.HTTPError:
             return {'ok': False, 'latency_ms': None, 'detail': 'Not reachable'}
 
@@ -211,16 +270,10 @@ class Monitor:
         gateway, internet, dns, ha = await asyncio.gather(
             self.http_probe(CONFIG['gateway_url']),
             self.http_probe('https://www.gstatic.com/generate_204', 204), self.dns_probe(), self.ha_states())
-        checks = {'gateway': gateway, 'internet': internet, 'dns': dns}
+        checks = self.debounce({'gateway': gateway, 'internet': internet, 'dns': dns})
         point = {'time': now(), 'ok': all(x['ok'] for x in checks.values()),
                  'latency_ms': internet['latency_ms']}
         self.history.append(point)
-        if self.last:
-            for key, val in checks.items():
-                if val['ok'] != self.last[key]['ok']:
-                    self.events.appendleft({'time': point['time'], 'name': key.title(),
-                        'message': 'Connection restored' if val['ok'] else 'Check failed',
-                        'ok': val['ok']})
         self.last = checks
         self.snapshot = {'home_name': CONFIG.get('home_name', 'Home'), 'updated_at': now(),
             'started_at': datetime.fromtimestamp(self.started, timezone.utc).isoformat(),
@@ -230,12 +283,46 @@ class Monitor:
             'history': list(self.history), 'events': list(self.events),
             'interval_seconds': max(5, CONFIG.get('probe_interval_seconds', 10))}
 
+    def debounce(self, raw):
+        """Turn raw probe results into reported ones; record events on reported changes."""
+        checks, changed = {}, False
+        for key, probe in raw.items():
+            if probe['ok']:
+                self.misses[key] = 0
+                checks[key] = probe
+            else:
+                misses = self.misses[key] = self.misses.get(key, 0) + 1
+                record_miss(key, probe, misses)
+                if misses < FAILS_BEFORE_ALERT and self.reported.get(key, True):
+                    checks[key] = {**probe, 'ok': True, 'retrying': True,
+                                   'detail': f"{probe['detail']}, retrying ({misses}/{FAILS_BEFORE_ALERT})"}
+                else:
+                    checks[key] = {**probe, 'misses': misses}
+            ok, previous = checks[key]['ok'], self.reported.get(key)
+            if previous is not None and ok != previous:
+                event = {'time': now(), 'name': key.title(), 'ok': ok}
+                if ok:
+                    since = self.down_since.pop(key, None)
+                    event['message'] = 'Connection restored' + (
+                        f' after {describe_duration(time.time() - since)}' if since else '')
+                else:
+                    self.down_since[key] = time.time() - (misses - 1) * max(5, CONFIG.get('probe_interval_seconds', 10))
+                    event['message'] = f"Check failed: {probe['detail']} ({misses} misses in a row)"
+                    event['reason'] = probe['detail']
+                self.events.appendleft(event)
+                changed = True
+            self.reported[key] = ok
+        if changed:
+            save_events(self.events)
+        return checks
+
     async def run(self):
         while True:
             try:
                 await self.sample()
             except Exception:
                 # An unexpected collection failure must not leave a green stale snapshot.
+                log('Status collection failed:\n' + traceback.format_exc())
                 self.snapshot = None
             await asyncio.sleep(max(5, CONFIG.get('probe_interval_seconds', 10)))
 

@@ -2,5 +2,6 @@
   "home_name": "Home",
   "gateway_url": "http://10.0.0.1/",
   "bulbs": [],
-  "probe_interval_seconds": 10
+  "probe_interval_seconds": 10,
+  "failures_before_alert": 3
 }
