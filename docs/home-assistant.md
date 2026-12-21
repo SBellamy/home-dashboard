@@ -59,6 +59,8 @@ HA makes an automatic backup daily at 04:30 and keeps 7 inside the VM. Copies on
 
 Before a future snapshot or backup, shut the VM down cleanly or use a supported live-backup method. The downloaded archive is not a backup of your paired devices and settings.
 
-To undo the network bridge, first shut down the VM, remove `data/network/confirmed`, and run `bash data/network/rollback.sh`. Then remove only the three `home-dashboard-*` NetworkManager profiles. The original `enp4s0` profile is preserved.
+To undo the network bridge, first shut down the VM, remove `data/network/confirmed`, and run `bash data/network/rollback.sh`. Then remove only the three `home-dashboard-*` NetworkManager profiles. The original `enp4s0` profile is preserved, but its autoconnect was turned off on 2026-12-21 so it can't take the NIC out of the bridge at boot. Turn it back on after a rollback: `sudo nmcli con mod enp4s0 connection.autoconnect yes`.
+
+The Mini is on 10.0.0.0/24 twice (br-home and Wi-Fi). `/etc/sysctl.d/90-home-dashboard-arp.conf` sets `arp_ignore=1` and `arp_announce=2`, so neighbours learn the right MAC for each address.
 
 Reference: [Home Assistant on Linux](https://www.home-assistant.io/installation/linux/), [Matter setup](https://www.home-assistant.io/integrations/matter/).
