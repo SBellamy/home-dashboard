@@ -1,27 +1,77 @@
 #!/usr/bin/env python3
-"""Install a user-login startup unit; no system service or sudo required."""
+"""Install the user units that run Home Assistant and copy its backups off the VM.
+
+- home-assistant-vm.service: runs the VM; stopping it asks the guest to shut
+  down cleanly (ACPI) and waits for it instead of killing QEMU.
+- home-assistant-backup-pull.timer: daily copy of HA backups to ~/Backups.
+
+For the VM to start at boot without a login, and to get time for a clean
+shutdown when the Mini powers off, two one-time root steps are printed at the end.
+"""
 from pathlib import Path
-import subprocess
+import os, subprocess
 
 root = Path(__file__).resolve().parents[1]
 units = Path.home() / '.config/systemd/user'
 units.mkdir(parents=True, exist_ok=True)
-unit = units / 'home-assistant-autostart.service'
-content = f'''[Unit]
-Description=Start the Home Assistant KVM VM
-After=network.target
+
+files = {
+    'home-assistant-vm.service': f'''[Unit]
+Description=Home Assistant OS VM (KVM)
+# Keep retrying at boot until NetworkManager has created tap-ha.
+StartLimitIntervalSec=0
 
 [Service]
-Type=oneshot
-ExecStart=/usr/bin/bash "{root}/scripts/start-haos.sh"
-RemainAfterExit=yes
+Type=simple
+WorkingDirectory={root}
+ExecStart=/usr/bin/bash "{root}/scripts/run-haos-vm.sh"
+ExecStop=/usr/bin/python3 "{root}/scripts/vm-powerdown.py" --wait $MAINPID
+TimeoutStopSec=120
+Restart=on-failure
+RestartSec=15
 
 [Install]
 WantedBy=default.target
-'''
-if unit.exists() and unit.read_text() != content:
-    raise SystemExit(f'{unit} already exists with different content; inspect it first.')
-unit.write_text(content)
+''',
+    'home-assistant-backup-pull.service': f'''[Unit]
+Description=Copy Home Assistant backups from the VM to ~/Backups/home-assistant
+
+[Service]
+Type=oneshot
+ExecStart=/usr/bin/python3 "{root}/scripts/pull-ha-backups.py"
+''',
+    'home-assistant-backup-pull.timer': '''[Unit]
+Description=Daily copy of Home Assistant backups (HA backs up at 04:30)
+
+[Timer]
+OnCalendar=*-*-* 05:15
+Persistent=true
+RandomizedDelaySec=5min
+
+[Install]
+WantedBy=timers.target
+''',
+}
+for name, content in files.items():
+    (units / name).write_text(content)
+
+# The previous login-triggered oneshot is replaced by home-assistant-vm.service.
+legacy = units / 'home-assistant-autostart.service'
+if legacy.exists():
+    subprocess.run(['systemctl', '--user', 'disable', legacy.name], check=False)
+    legacy.unlink()
+
 subprocess.run(['systemctl', '--user', 'daemon-reload'], check=True)
-subprocess.run(['systemctl', '--user', 'enable', 'home-assistant-autostart.service'], check=True)
-print('Home Assistant VM will start when you sign in to Linux Mint.')
+subprocess.run(['systemctl', '--user', 'enable', 'home-assistant-vm.service',
+                'home-assistant-backup-pull.timer'], check=True)
+subprocess.run(['systemctl', '--user', 'start', 'home-assistant-backup-pull.timer'], check=True)
+
+user, uid = os.environ.get('USER', 'tom'), os.getuid()
+print(f'''Installed. One-time root steps (skip any already done):
+  sudo loginctl enable-linger {user}
+  sudo mkdir -p /etc/systemd/system/user@{uid}.service.d
+  printf '[Service]\\nTimeoutStopSec=150\\n' | sudo tee /etc/systemd/system/user@{uid}.service.d/zz-homeassistant-vm.conf
+  sudo systemctl daemon-reload
+Linger starts the VM at boot without a login; the drop-in replaces Ubuntu's 5 s
+user-session stop timeout so the VM has time to shut down cleanly. Keep the zz-
+prefix: drop-ins apply in name order and it must sort after Ubuntu's timeout.conf.''')

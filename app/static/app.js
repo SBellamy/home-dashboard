@@ -95,7 +95,9 @@ function lightsHTML(data) {
       .join("");
   if (ha.connected)
     return '<div class="empty-card">Home Assistant is connected. Share your bulbs from Apple Home to see them here.</div>';
-  const knownLights = data.devices.filter((d) => d.model !== "Unidentified");
+  const knownLights = data.devices.filter((d) =>
+    d.role ? d.role === "light" : d.model !== "Unidentified",
+  );
   if (!knownLights.length)
     return '<div class="empty-card">Add your lights to Home Assistant to control them here. Discovered Matter devices are listed on the Network page.</div>';
   return knownLights
@@ -113,7 +115,9 @@ function render(data) {
     host = data.host,
     ha = data.homeassistant,
     allGood = Object.values(checks).every((p) => p.ok),
-    count = data.devices.filter((d) => d.discovered).length;
+    count = data.devices.filter(
+      (d) => d.discovered && d.role !== "matter-server",
+    ).length;
   text("live-status", "Live");
   $("live-status").classList.remove("error");
   $("error-banner").hidden = true;
@@ -260,7 +264,7 @@ function render(data) {
     data.devices
       .map(
         (d) =>
-          `<tr><td>${escapeHTML(d.name)}<small>${escapeHTML(d.model)}</small></td><td>${d.discovered ? "Advertising" : "Not seen"}</td><td>${escapeHTML(d.last_known_ipv4 || "—")}</td><td>${escapeHTML(d.id)}</td></tr>`,
+          `<tr><td>${escapeHTML(d.name)}<small>${escapeHTML(d.model)}</small></td><td>${d.role === "matter-server" ? "Controller · Advertising" : d.discovered ? "Advertising" : "Not seen"}</td><td>${escapeHTML(d.last_known_ipv4 || "—")}</td><td>${escapeHTML(d.id)}</td></tr>`,
       )
       .join("") ||
     '<tr><td colspan="4">Waiting for Matter discovery.</td></tr>';

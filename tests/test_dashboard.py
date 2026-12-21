@@ -121,3 +121,19 @@ def test_http_probe_rejects_captive_portal():
 ])
 def test_invalid_command_is_rejected(client, payload):
     assert client.post('/api/lights', json=payload, headers={'X-Dashboard-Request': '1'}).status_code == 422
+
+def test_matter_server_is_labelled_not_counted_as_light(monkeypatch):
+    monkeypatch.setattr(main, 'HA_MDNS_SERVER', 'ha.local')
+    monkeypatch.setattr(main, 'CONFIG', {'bulbs': [{'name': 'Lamp', 'hostname': 'BULB.local'}]})
+    monitor = main.Monitor()
+    monitor.services = {
+        'ha': {'kind': 'homeassistant', 'server': 'ha.local', 'port': 8123, 'addresses': ['10.0.0.209']},
+        'srv': {'kind': 'matter', 'server': '525400A918040000.local', 'port': 5540, 'addresses': ['10.0.0.209', 'fe80::1']},
+        'bulb': {'kind': 'matter', 'server': 'BULB.local', 'port': 5540, 'addresses': ['10.0.0.131']},
+        'other': {'kind': 'matter', 'server': 'stranger.local', 'port': 5540, 'addresses': ['10.0.0.50']},
+    }
+    by_id = {d['id']: d for d in monitor.devices()}
+    assert by_id['bulb.local']['role'] == 'light'
+    server = by_id['525400a918040000.local']
+    assert (server['name'], server['role'], server['last_known_ipv4']) == ('Matter Server', 'matter-server', '10.0.0.209')
+    assert by_id['stranger.local']['role'] == 'unknown'

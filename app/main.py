@@ -160,14 +160,35 @@ class Monitor:
             server = bulb['hostname'].lower()
             addresses = sorted(discovered.pop(server, set()))
             result.append({'id': server, 'name': bulb.get('name', f'Bulb {index+1}'),
-                'model': bulb.get('model', 'Matter device'), 'discovered': bool(addresses),
+                'model': bulb.get('model', 'Matter device'), 'role': 'light', 'discovered': bool(addresses),
                 'addresses': addresses, 'last_known_ipv4': bulb.get('ipv4'),
-                'note': 'Names are placeholders until you assign rooms.'})
+                'note': None if 'name' in bulb else 'Names are placeholders until you assign rooms.'})
+        ha_addresses = self.ha_addresses()
         for server, addresses in discovered.items():
+            if addresses & ha_addresses:
+                # Home Assistant's Matter Server advertises itself as a Matter node on
+                # its own fabric. It is the controller, not a light.
+                ipv4 = sorted(a for a in addresses & ha_addresses if '.' in a)
+                result.append({'id': server, 'name': 'Matter Server', 'model': 'Home Assistant',
+                    'role': 'matter-server', 'discovered': True, 'addresses': sorted(addresses),
+                    'last_known_ipv4': ipv4[0] if ipv4 else None,
+                    'note': "Home Assistant's Matter controller; not a light."})
+                continue
             result.append({'id': server, 'name': 'Matter device', 'model': 'Unidentified',
-                'discovered': True, 'addresses': sorted(addresses), 'last_known_ipv4': None,
+                'role': 'unknown', 'discovered': True, 'addresses': sorted(addresses), 'last_known_ipv4': None,
                 'note': 'Advertised on this network; not paired to this dashboard.'})
         return result
+
+    def ha_addresses(self):
+        """Addresses of the selected Home Assistant server (any advertised HA if none is selected)."""
+        addresses = set()
+        for service in self.services.values():
+            if service['kind'] != 'homeassistant':
+                continue
+            if HA_MDNS_SERVER and service['server'].lower().rstrip('.') != HA_MDNS_SERVER:
+                continue
+            addresses.update(service['addresses'])
+        return addresses
 
     def host(self):
         mem, disk = psutil.virtual_memory(), psutil.disk_usage(str(ROOT))

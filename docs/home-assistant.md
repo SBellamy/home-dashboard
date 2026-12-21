@@ -30,10 +30,16 @@ The VM needs normal access to the home LAN with IPv6 and multicast. A default NA
 
 ```bash
 bash scripts/prepare-network.sh
+python3 scripts/install-autostart.py   # then run the root steps it prints
 bash scripts/start-haos.sh
 ```
 
-`start-haos.sh` uses KVM, UEFI, virtio storage/network, and local QMP/serial consoles. It starts a transient user service. `python3 scripts/install-autostart.py` installs a user-login startup unit that runs this idempotent script. The VM starts when you sign in to Linux Mint; this is not a before-login system service.
+`install-autostart.py` installs two user units:
+
+- `home-assistant-vm.service` runs `scripts/run-haos-vm.sh` (KVM, UEFI, virtio storage/network, local QMP/serial consoles). It restarts on failure and keeps retrying at boot until `tap-ha` exists. Stopping it runs `vm-powerdown.py --wait`, which asks the HA Supervisor to shut the OS down and waits for QEMU to exit. HAOS ignores the ACPI power button, so a plain SIGTERM would hard-stop the guest.
+- `home-assistant-backup-pull.timer` copies HA's backups to `~/Backups/home-assistant` daily at 05:15 (`scripts/pull-ha-backups.py`, keeps 14).
+
+It also prints two one-time root steps. `loginctl enable-linger` starts the VM at boot without a login. The `user@UID.service.d/zz-homeassistant-vm.conf` drop-in raises Ubuntu's 5 s user-session stop timeout to 150 s, so a Mini shutdown waits for the guest. Keep the `zz-` prefix: it must sort after Ubuntu's `timeout.conf`.
 
 Check:
 
@@ -43,11 +49,13 @@ journalctl --user -u home-assistant-vm --no-pager -n 30
 tail -n 30 data/haos/serial.log
 ```
 
-First boot installs Home Assistant and can take several minutes. When ready, open <http://homeassistant.local:8123/> on your home network. Create the owner account directly in the page, then use the iPhone Companion app to share the existing Apple Home Matter bulbs.
+First boot installs Home Assistant and can take several minutes. When ready, open <http://homeassistant.local/> (HA serves on port 80 here) on your home network. Create the owner account directly in the page, then use the iPhone Companion app to share the existing Apple Home Matter bulbs.
 
 ## Stop and recovery
 
-Use Home Assistant's shutdown action for a clean guest shutdown. `python3 scripts/vm-powerdown.py` requests ACPI shutdown, but the guest may ignore it; verify the VM actually exited. Its local `data/haos/console.sock` is available for OS diagnostics and a guest `poweroff` when necessary. Avoid force-killing QEMU while the disk is in use.
+`systemctl --user stop home-assistant-vm` shuts the guest down cleanly (see above), and so does a normal Mini shutdown. `python3 scripts/vm-powerdown.py` does the same without systemd. Its local `data/haos/console.sock` is available for OS diagnostics. Avoid force-killing QEMU while the disk is in use.
+
+HA makes an automatic backup daily at 04:30 and keeps 7 inside the VM. Copies on the Mini are in `~/Backups/home-assistant`. They include the Matter Server add-on, so the bulb pairings are restored along with HA. They are unencrypted, so keep that folder private.
 
 Before a future snapshot or backup, shut the VM down cleanly or use a supported live-backup method. The downloaded archive is not a backup of your paired devices and settings.
 
