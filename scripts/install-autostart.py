@@ -70,8 +70,10 @@ user, uid = os.environ.get('USER', 'tom'), os.getuid()
 print(f'''Installed. One-time root steps (skip any already done):
   sudo loginctl enable-linger {user}
   sudo mkdir -p /etc/systemd/system/user@{uid}.service.d
-  printf '[Service]\\nTimeoutStopSec=150\\n' | sudo tee /etc/systemd/system/user@{uid}.service.d/zz-homeassistant-vm.conf
+  printf '[Unit]\\nAfter=network-online.target NetworkManager.service avahi-daemon.service\\n[Service]\\nTimeoutStopSec=150\\n' | sudo tee /etc/systemd/system/user@{uid}.service.d/zz-homeassistant-vm.conf
   sudo systemctl daemon-reload
-Linger starts the VM at boot without a login; the drop-in replaces Ubuntu's 5 s
-user-session stop timeout so the VM has time to shut down cleanly. Keep the zz-
-prefix: drop-ins apply in name order and it must sort after Ubuntu's timeout.conf.''')
+Linger starts the VM at boot without a login. The drop-in stops your user session
+(and the VM) before networking at shutdown, so the Supervisor is still reachable,
+and replaces Ubuntu's 5 s user-session stop timeout so the VM can shut down cleanly.
+Keep the zz- prefix: it must sort after Ubuntu's timeout.conf. Also set HA_URL in
+.env to HA's reserved IP: the .local name may not resolve late in a shutdown.''')

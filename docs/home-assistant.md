@@ -39,7 +39,7 @@ bash scripts/start-haos.sh
 - `home-assistant-vm.service` runs `scripts/run-haos-vm.sh` (KVM, UEFI, virtio storage/network, local QMP/serial consoles). It restarts on failure and keeps retrying at boot until `tap-ha` exists. Stopping it runs `vm-powerdown.py --wait`, which asks the HA Supervisor to shut the OS down and waits for QEMU to exit. HAOS ignores the ACPI power button, so a plain SIGTERM would hard-stop the guest.
 - `home-assistant-backup-pull.timer` copies HA's backups to `~/Backups/home-assistant` daily at 05:15 (`scripts/pull-ha-backups.py`, keeps 14).
 
-It also prints two one-time root steps. `loginctl enable-linger` starts the VM at boot without a login. The `user@UID.service.d/zz-homeassistant-vm.conf` drop-in raises Ubuntu's 5 s user-session stop timeout to 150 s, so a Mini shutdown waits for the guest. Keep the `zz-` prefix: it must sort after Ubuntu's `timeout.conf`.
+It also prints two one-time root steps. `loginctl enable-linger` starts the VM at boot without a login. The `user@UID.service.d/zz-homeassistant-vm.conf` drop-in orders the user session to stop before NetworkManager and Avahi at shutdown, and raises Ubuntu's 5 s user-session stop timeout to 150 s, so a Mini shutdown waits for the guest. Keep the `zz-` prefix: it must sort after Ubuntu's `timeout.conf`. Set `HA_URL` in `.env` to HA's reserved IP (here `http://10.0.0.209`). The reboot test on 2026-12-21 showed that `homeassistant.local` can stop resolving partway through a shutdown, and then the clean stop falls back to the ACPI button, which HAOS ignores.
 
 Check:
 
