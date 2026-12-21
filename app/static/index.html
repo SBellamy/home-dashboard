@@ -327,7 +327,7 @@
             <section class="panel">
               <h2>Recent changes</h2>
               <p class="panel-description">
-                Recorded while this dashboard is running.
+                Saved across dashboard restarts.
               </p>
               <div id="events"></div>
             </section>
@@ -337,8 +337,7 @@
               <div>
                 <h2>Matter devices</h2>
                 <p>
-                  Discovery shows a device is advertising, not whether its light
-                  is on.
+                  What is advertising on the network, and whether Home Assistant can control it.
                 </p>
               </div>
               <span id="discovery-count" class="chip">DISCOVERING</span>
@@ -349,6 +348,7 @@
                   <tr>
                     <th>Device</th>
                     <th>Discovery</th>
+                    <th>Home Assistant</th>
                     <th>Last known IPv4</th>
                     <th>Local name</th>
                   </tr>
@@ -357,8 +357,9 @@
               </table>
             </div>
             <p class="footnote">
-              Device names are placeholders until rooms are assigned. IPv4
-              addresses come from the router snapshot and may change.
+              Discovery shows the bulb is advertising on the network; Home
+              Assistant shows whether HA can actually control it. IPv4
+              addresses are reserved on the router.
             </p>
           </section>
         </div>

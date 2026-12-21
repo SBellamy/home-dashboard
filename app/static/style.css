@@ -612,6 +612,12 @@ h2 {
 .probe-result.failed {
   color: #e9b37b;
 }
+.ha-ok {
+  color: var(--mint);
+}
+.ha-bad {
+  color: #e9b37b;
+}
 .text-link {
   font-size: 12px;
   color: var(--mint);

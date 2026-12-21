@@ -207,7 +207,11 @@ class Monitor:
                     return urlunparse(parsed._replace(netloc=f'{ip}:{port}')).rstrip('/')
         return HA_URL
 
-    def devices(self):
+    def devices(self, ha_lights=None):
+        """Matter devices on the LAN. ha_lights (HA's light states, or None if HA is
+        unreachable) adds whether Home Assistant can actually control each bulb."""
+        by_entity = {l['entity_id']: l for l in ha_lights or []}
+        by_name = {l['name'].lower(): l for l in ha_lights or []}
         # A bulb may advertise multiple Matter fabrics. Deduplicate by hostname.
         discovered = {}
         for service in self.services.values():
@@ -218,8 +222,11 @@ class Monitor:
         for index, bulb in enumerate(CONFIG.get('bulbs', [])):
             server = bulb['hostname'].lower()
             addresses = sorted(discovered.pop(server, set()))
+            light = by_entity.get(bulb.get('entity_id')) or by_name.get(bulb.get('name', '').lower())
             result.append({'id': server, 'name': bulb.get('name', f'Bulb {index+1}'),
                 'model': bulb.get('model', 'Matter device'), 'role': 'light', 'discovered': bool(addresses),
+                'ha_entity_id': light['entity_id'] if light else bulb.get('entity_id'),
+                'ha_state': light['state'] if light else None, 'ha_connected': ha_lights is not None,
                 'addresses': addresses, 'last_known_ipv4': bulb.get('ipv4'),
                 'note': None if 'name' in bulb else 'Names are placeholders until you assign rooms.'})
         ha_addresses = self.ha_addresses()
@@ -278,7 +285,7 @@ class Monitor:
         self.snapshot = {'home_name': CONFIG.get('home_name', 'Home'), 'updated_at': now(),
             'started_at': datetime.fromtimestamp(self.started, timezone.utc).isoformat(),
             'checks': checks, 'host': self.host(), 'homeassistant': ha,
-            'devices': self.devices(), 'discovery_error': self.discovery_error,
+            'devices': self.devices(ha['lights'] if ha['connected'] else None), 'discovery_error': self.discovery_error,
             'gateway_url': CONFIG['gateway_url'],
             'history': list(self.history), 'events': list(self.events),
             'interval_seconds': max(5, CONFIG.get('probe_interval_seconds', 10))}

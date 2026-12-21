@@ -259,15 +259,23 @@ function render(data) {
             `<div class="event">${escapeHTML(e.name)} · ${escapeHTML(e.message)}<small>${new Date(e.time).toLocaleString()}</small></div>`,
         )
         .join("")
-    : '<div class="empty-card">No connection changes recorded yet. Monitoring started when the dashboard started.</div>';
+    : '<div class="empty-card">No connection changes recorded yet. Brief misses are retried before they count.</div>';
+  const haCell = (d) => {
+    if (d.role === "matter-server") return '<span class="ha-ok">Controller</span>';
+    if (d.role !== "light") return "—";
+    if (!d.ha_connected) return '<span class="ha-bad">HA offline</span>';
+    if (!d.ha_state) return '<span class="ha-bad">Not in HA</span>';
+    if (d.ha_state === "unavailable") return '<span class="ha-bad">Unavailable</span>';
+    return `<span class="ha-ok">Controllable</span><small>${escapeHTML(d.ha_state === "on" ? "On" : d.ha_state === "off" ? "Off" : d.ha_state)}</small>`;
+  };
   $("device-table").innerHTML =
     data.devices
       .map(
         (d) =>
-          `<tr><td>${escapeHTML(d.name)}<small>${escapeHTML(d.model)}</small></td><td>${d.role === "matter-server" ? "Controller · Advertising" : d.discovered ? "Advertising" : "Not seen"}</td><td>${escapeHTML(d.last_known_ipv4 || "—")}</td><td>${escapeHTML(d.id)}</td></tr>`,
+          `<tr><td>${escapeHTML(d.name)}<small>${escapeHTML(d.model)}</small></td><td>${d.role === "matter-server" ? "Controller · Advertising" : d.discovered ? "Advertising" : "Not seen"}</td><td>${haCell(d)}</td><td>${escapeHTML(d.last_known_ipv4 || "—")}</td><td>${escapeHTML(d.id)}</td></tr>`,
       )
       .join("") ||
-    '<tr><td colspan="4">Waiting for Matter discovery.</td></tr>';
+    '<tr><td colspan="5">Waiting for Matter discovery.</td></tr>';
   text("discovery-count", `${count} DISCOVERED`);
   text(
     "ha-status",

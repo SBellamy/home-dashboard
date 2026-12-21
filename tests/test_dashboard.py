@@ -179,3 +179,18 @@ def test_http_probe_reports_timeout():
     monitor.client = AsyncMock()
     monitor.client.get.side_effect = httpx.ReadTimeout('slow')
     assert asyncio.run(monitor.http_probe('http://10.0.0.1/'))['detail'] == 'Timed out'
+
+def test_devices_report_whether_ha_can_control_each_bulb(monkeypatch):
+    monkeypatch.setattr(main, 'CONFIG', {'bulbs': [
+        {'name': 'Lamp', 'hostname': 'A.local', 'entity_id': 'light.living_room_lamp'},
+        {'name': 'Ceiling 1', 'hostname': 'B.local'},
+        {'name': 'Spare', 'hostname': 'C.local'}]})
+    monitor = main.Monitor()
+    lights = [{'entity_id': 'light.living_room_lamp', 'name': 'Lamp', 'state': 'on'},
+              {'entity_id': 'light.living_room_ceiling_1', 'name': 'Ceiling 1', 'state': 'unavailable'}]
+    by_name = {d['name']: d for d in monitor.devices(lights)}
+    assert by_name['Lamp']['ha_state'] == 'on'
+    assert (by_name['Ceiling 1']['ha_entity_id'], by_name['Ceiling 1']['ha_state']) == ('light.living_room_ceiling_1', 'unavailable')
+    assert by_name['Spare']['ha_state'] is None and by_name['Spare']['ha_connected']
+    offline = {d['name']: d for d in monitor.devices(None)}
+    assert offline['Lamp']['ha_connected'] is False and offline['Lamp']['ha_entity_id'] == 'light.living_room_lamp'
