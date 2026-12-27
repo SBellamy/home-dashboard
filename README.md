@@ -84,6 +84,14 @@ Spotify starts from the Spotify app (devices icon) or by voice, after linking Sp
 
 Radio stations are listed in `app/music.py` by Radio Browser ID and play through Home Assistant's Radio Browser integration. Artwork passes through the dashboard, so Home Assistant's address and token stay on the backend.
 
+## Voice control for the lights
+
+Google Home controls the lights through Home Assistant, using the third-party [Home-Assistant-Matter-Hub](https://github.com/RiDDiX/home-assistant-matter-hub) add-on. Its bridge lists the four lights and 20 scenes by exact entity ID, so a new light or scene must be added to the bridge in the add-on's page before Google sees it. Pair it by adding a Matter device in the Google Home app with the code shown there.
+
+Scenes appear as switches: say "turn on Cyberpunk". Say "the lights" rather than "everything", because "turn on everything" could run every scene. Voice control needs the Mini and Home Assistant running.
+
+The add-on has full Home Assistant API access. Keep its automatic updates and local access off, and don't add plugins. To remove voice control, uninstall the add-on; nothing else depends on it.
+
 ## Checks
 
 ```bash
