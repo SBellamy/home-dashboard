@@ -57,6 +57,32 @@
           <ellipse cx="12" cy="12" rx="4" ry="9" />
           <path d="M3 12h18M5 6h14M5 18h14" />
         </symbol>
+        <symbol id="music" viewBox="0 0 24 24">
+          <path d="M9 18V6l11-3v12" />
+          <circle cx="6.5" cy="18" r="2.5" />
+          <circle cx="17.5" cy="15" r="2.5" />
+        </symbol>
+        <symbol id="play" viewBox="0 0 24 24">
+          <path d="M8 5v14l11-7z" />
+        </symbol>
+        <symbol id="pause" viewBox="0 0 24 24">
+          <path d="M9 5v14M15 5v14" />
+        </symbol>
+        <symbol id="stop" viewBox="0 0 24 24">
+          <rect x="6" y="6" width="12" height="12" rx="1.5" />
+        </symbol>
+        <symbol id="next" viewBox="0 0 24 24">
+          <path d="M6 5v14l10-7zM19 5v14" />
+        </symbol>
+        <symbol id="previous" viewBox="0 0 24 24">
+          <path d="M18 5v14L8 12zM5 5v14" />
+        </symbol>
+        <symbol id="volume" viewBox="0 0 24 24">
+          <path d="M4 9v6h4l5 4V5L8 9zM16.5 9a4 4 0 0 1 0 6M19 6.5a8 8 0 0 1 0 11" />
+        </symbol>
+        <symbol id="muted" viewBox="0 0 24 24">
+          <path d="M4 9v6h4l5 4V5L8 9zM17 9.5l5 5M22 9.5l-5 5" />
+        </symbol>
       </defs>
     </svg>
     <div class="shell">
@@ -73,6 +99,9 @@
           >
           <a href="#lights" data-page="lights" class="nav-item"
             ><svg><use href="#bulb" /></svg>Lights</a
+          >
+          <a href="#music" data-page="music" class="nav-item"
+            ><svg><use href="#music" /></svg>Music</a
           >
           <a href="#network" data-page="network" class="nav-item"
             ><svg><use href="#network" /></svg>Network</a
@@ -298,6 +327,79 @@
               color mixes set a different color on each bulb.
             </p>
           </section>
+        </div>
+        <div class="page" id="page-music" hidden>
+          <section class="intro">
+            <div>
+              <p class="eyebrow">MUSIC</p>
+              <h1>Put something on.</h1>
+              <p class="subtitle" id="music-caption">Looking for your speaker…</p>
+            </div>
+            <select id="music-player" aria-label="Speaker" hidden></select>
+          </section>
+          <section class="panel now-playing" aria-label="Now playing">
+            <div class="now-art" id="now-art">
+              <svg><use href="#music" /></svg>
+              <img id="now-image" alt="" hidden />
+            </div>
+            <div class="now-main">
+              <span class="chip" id="now-state">CONNECTING</span>
+              <h2 id="now-title">Nothing playing</h2>
+              <p id="now-detail"></p>
+              <div class="now-controls">
+                <button data-music="previous" aria-label="Previous track" hidden>
+                  <svg><use href="#previous" /></svg></button
+                ><button
+                  class="now-play"
+                  id="now-play"
+                  data-music="play"
+                  aria-label="Play"
+                  disabled
+                >
+                  <svg><use href="#play" /></svg></button
+                ><button data-music="next" aria-label="Next track" hidden>
+                  <svg><use href="#next" /></svg></button
+                ><button data-music="stop" aria-label="Stop" disabled>
+                  <svg><use href="#stop" /></svg>
+                </button>
+              </div>
+              <div class="now-volume">
+                <button id="now-mute" data-music="mute" aria-label="Mute" disabled>
+                  <svg><use href="#volume" /></svg></button
+                ><input
+                  type="range"
+                  id="now-level"
+                  min="0"
+                  max="100"
+                  value="0"
+                  aria-label="Volume"
+                  disabled
+                /><span id="now-level-label">—</span>
+              </div>
+            </div>
+          </section>
+          <section class="panel spotify-panel">
+            <div>
+              <h2>Play from Spotify</h2>
+              <p>
+                Say “Hey Google, play some jazz on Spotify.” Or start a song in
+                Spotify, tap the devices icon, and pick
+                <strong id="spotify-target">your speaker</strong>. It shows up
+                above, ready to control.
+              </p>
+            </div>
+            <a
+              class="primary-button"
+              href="https://open.spotify.com/"
+              target="_blank"
+              rel="noreferrer"
+              >Open Spotify</a
+            >
+          </section>
+          <details class="stations-section">
+            <summary>Radio stations</summary>
+            <div id="stations" class="scene-library"></div>
+          </details>
         </div>
         <div class="page" id="page-network" hidden>
           <section class="intro">

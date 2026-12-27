@@ -1455,3 +1455,159 @@ footer {
     padding-top: 3px;
   }
 }
+
+.now-playing {
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  margin-bottom: 34px;
+}
+.now-art {
+  position: relative;
+  width: 172px;
+  height: 172px;
+  flex-shrink: 0;
+  border-radius: 14px;
+  overflow: hidden;
+  display: grid;
+  place-items: center;
+  background: linear-gradient(130deg, #283b30, #1b2628 70%);
+  color: var(--mint);
+}
+.now-art svg {
+  width: 46px;
+  height: 46px;
+}
+.now-art img {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.now-main {
+  flex: 1;
+  min-width: 0;
+}
+.now-main h2 {
+  font-size: 24px;
+  margin: 14px 0 7px;
+  overflow-wrap: anywhere;
+}
+.now-main > p {
+  color: var(--muted);
+  font-size: 13px;
+  margin: 0;
+  min-height: 20px;
+}
+.now-controls,
+.now-volume {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  margin-top: 18px;
+}
+.now-controls button,
+.now-volume button {
+  width: 42px;
+  height: 42px;
+  flex-shrink: 0;
+  display: grid;
+  place-items: center;
+  border: 1px solid #3e4b4c;
+  border-radius: 50%;
+  background: #273235;
+  color: var(--text);
+}
+.now-controls .now-play {
+  width: 50px;
+  height: 50px;
+  background: var(--mint);
+  border-color: var(--mint);
+  color: #193026;
+}
+.now-volume input {
+  flex: 1;
+  min-width: 0;
+  max-width: 340px;
+  accent-color: var(--mint);
+}
+.now-volume > span {
+  width: 38px;
+  font-size: 12px;
+  color: var(--muted);
+}
+#music-player {
+  font: inherit;
+  font-size: 13px;
+  color: var(--text);
+  background: #202a2e;
+  border: 1px solid #3a464a;
+  border-radius: 7px;
+  padding: 9px 12px;
+}
+.spotify-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  margin-bottom: 26px;
+}
+.spotify-panel p {
+  color: var(--muted);
+  font-size: 13px;
+  line-height: 1.65;
+  margin: 9px 0 0;
+  max-width: 620px;
+}
+.spotify-panel strong {
+  color: var(--text);
+  font-weight: 550;
+}
+.stations-section summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 13px;
+  padding: 8px 0;
+  margin-bottom: 12px;
+}
+.stations-section .scene-art {
+  height: 74px;
+}
+.stations-section .scene-card-copy {
+  min-height: 92px;
+}
+@media (max-width: 600px) {
+  .now-playing {
+    gap: 16px;
+    align-items: flex-start;
+  }
+  .now-art {
+    width: 84px;
+    height: 84px;
+  }
+  .now-art svg {
+    width: 28px;
+    height: 28px;
+  }
+  .now-main h2 {
+    font-size: 19px;
+  }
+  .now-controls {
+    gap: 8px;
+  }
+  .now-controls button,
+  .now-volume button {
+    width: 38px;
+    height: 38px;
+  }
+  .now-controls .now-play {
+    width: 46px;
+    height: 46px;
+  }
+  .spotify-panel {
+    flex-direction: column;
+    align-items: flex-start;
+    gap: 16px;
+  }
+}

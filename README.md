@@ -12,6 +12,7 @@ Built with Python, FastAPI, and a small HTML/CSS/JS frontend. Home Assistant han
 - Connection-change history while the app runs.
 - A dedicated Lights page with power, brightness, color, and white-temperature controls.
 - Twenty persistent Home Assistant scenes, with Everyday / Colors / Color mixes filters. Overview shortcuts activate the same scenes.
+- A Music page for speakers in Home Assistant: now playing with artwork, play/pause, skip, stop, volume, and a few radio stations.
 - Responsive dark UI with clear unpaired, unavailable, and stale states.
 
 The lights need pairing and a Home Assistant connection before controls work. Discovery alone doesn't reveal whether a light is on. Router Wi-Fi signal strength, complete connected-device inventory, and traffic usage are not live integrations yet.
@@ -75,6 +76,14 @@ Scenes include Evening, Focus, Reading, Daylight, Cozy, Movie night, Nightlight,
 
 The app activates the resulting native scene entity with `scene.turn_on`. Party and the other mixes set different fixed colors across the bulbs. There is no flashing loop. Scenes are available to Home Assistant dashboards and automations and remain after dashboard restarts. You can edit them in Home Assistant's scene editor. The app matches their stable configuration IDs, so entity-name collisions don't select the wrong scene. “Last used” shows the native activation timestamp, not a claim that the lights still match the scene.
 
+## Music
+
+Add the Google Cast integration in Home Assistant (Settings > Devices & services). Any media player it reports as a speaker appears on the Music page; Cast TVs are left out.
+
+Spotify starts from the Spotify app (devices icon) or by voice, after linking Spotify in the Google Home app. The page then shows the track and controls it. It can't browse Spotify playlists; that would need Home Assistant's separate Spotify integration. Volume is unknown while a Cast speaker is idle, so the slider stays off until something plays.
+
+Radio stations are listed in `app/music.py` by Radio Browser ID and play through Home Assistant's Radio Browser integration. Artwork passes through the dashboard, so Home Assistant's address and token stay on the backend.
+
 ## Checks
 
 ```bash
@@ -101,7 +110,8 @@ Home Assistant's [REST API](https://developers.home-assistant.io/docs/api/rest/)
 ## Ideas for later
 
 - More lights and a TV/desk LED strip.
-- Sonos Era 100, plus a Music page for now playing, volume, and favorites.
+- Sonos Era 100. It should appear on the Music page once it is in Home Assistant.
+- Spotify playlists on the Music page, through Home Assistant's Spotify integration.
 - Light + music routines: Evening, Party, morning, bedtime.
 - Physical remote/button for scenes and All Off.
 - Presence sensor for automatic lighting.

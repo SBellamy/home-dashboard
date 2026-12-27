@@ -13,7 +13,13 @@ let current = null,
   fetching = false,
   sending = false,
   toastTimer,
-  sceneCategory = "All";
+  sceneCategory = "All",
+  music = null,
+  musicFetching = false,
+  musicBusy = false,
+  musicPlayer = "",
+  volumeHeld = false,
+  stationsKey = "";
 function text(id, value) {
   $(id).textContent = value;
 }
@@ -34,7 +40,7 @@ function clock() {
 clock();
 setInterval(clock, 1000);
 function navigate() {
-  const page = ["overview", "lights", "network", "setup"].includes(
+  const page = ["overview", "lights", "music", "network", "setup"].includes(
     location.hash.slice(1),
   )
     ? location.hash.slice(1)
@@ -51,6 +57,7 @@ function navigate() {
     "page-label",
     page === "setup" ? "Connections" : page[0].toUpperCase() + page.slice(1),
   );
+  if (page === "music") refreshMusic();
 }
 window.addEventListener("hashchange", navigate);
 navigate();
@@ -456,13 +463,16 @@ function renderLightsPage(data, forceLibrary = false) {
         )
         .join("")
     : '<div class="empty-card">Scenes will appear here when Home Assistant is connected.</div>';
+  paintPalettes();
+  document
+    .querySelectorAll("[data-swatch]")
+    .forEach((el) => (el.style.background = el.dataset.swatch));
+}
+function paintPalettes() {
   document.querySelectorAll("[data-palette]").forEach((el) => {
     const colors = el.dataset.palette.split(",");
     el.style.background = `linear-gradient(125deg, ${[colors[0], ...colors, colors.at(-1)].join(", ")})`;
   });
-  document
-    .querySelectorAll("[data-swatch]")
-    .forEach((el) => (el.style.background = el.dataset.swatch));
 }
 async function activateScene(key) {
   if (sending || !current) return;
@@ -524,5 +534,179 @@ document.querySelectorAll("[data-category]").forEach((button) =>
     if (current) renderLightsPage(current, true);
   }),
 );
+function selectedPlayer() {
+  const players = music?.players || [];
+  return players.find((p) => p.entity_id === musicPlayer) || players[0] || null;
+}
+function renderMusic() {
+  const players = music?.players || [],
+    player = selectedPlayer(),
+    online = !!player && player.state !== "unavailable",
+    active = online && ["playing", "paused", "buffering"].includes(player.state),
+    playing = active && player.state !== "paused",
+    can = player?.can || {},
+    select = $("music-player");
+  text(
+    "music-caption",
+    !music?.connected
+      ? "Connect Home Assistant to bring your speaker here."
+      : player
+        ? `${player.name}, connected through Home Assistant.`
+        : "Add a speaker to Home Assistant to use it here.",
+  );
+  text("spotify-target", player?.name || "your speaker");
+  select.hidden = players.length < 2;
+  if (document.activeElement !== select)
+    select.innerHTML = players
+      .map(
+        (p) =>
+          `<option value="${escapeHTML(p.entity_id)}" ${p === player ? "selected" : ""}>${escapeHTML(p.name)}</option>`,
+      )
+      .join("");
+  text(
+    "now-state",
+    !online
+      ? "OFFLINE"
+      : player.state === "buffering"
+        ? "LOADING"
+        : active
+          ? player.state.toUpperCase()
+          : "IDLE",
+  );
+  text("now-title", (active && (player.title || player.app)) || "Nothing playing");
+  text(
+    "now-detail",
+    active
+      ? [player.artist, player.album, player.title ? player.app : null]
+          .filter(Boolean)
+          .join(" · ")
+      : online
+        ? "Start something in Spotify, or ask the speaker."
+        : "",
+  );
+  const image = $("now-image"),
+    art = active ? player.art : null;
+  if (!art) {
+    image.hidden = true;
+    image.removeAttribute("src");
+  } else if (image.getAttribute("src") !== art) {
+    image.hidden = true;
+    image.src = art;
+  }
+  const play = $("now-play");
+  play.dataset.music = playing ? "pause" : "play";
+  play.setAttribute("aria-label", playing ? "Pause" : "Play");
+  play.querySelector("use").setAttribute("href", playing ? "#pause" : "#play");
+  play.disabled = musicBusy || !active || !(playing ? can.pause : can.play);
+  const button = (action) =>
+    document.querySelector(`.now-controls [data-music="${action}"]`);
+  button("stop").disabled = musicBusy || !active || !can.stop;
+  for (const action of ["previous", "next"]) {
+    button(action).hidden = !active || !can[action];
+    button(action).disabled = musicBusy;
+  }
+  // Home Assistant only knows a Cast speaker's volume while it is in use.
+  const known = online && player.volume_pct !== null,
+    mute = $("now-mute");
+  mute.disabled = musicBusy || !known || !can.mute;
+  mute.dataset.music = player?.muted ? "unmute" : "mute";
+  mute.setAttribute("aria-label", player?.muted ? "Unmute" : "Mute");
+  mute
+    .querySelector("use")
+    .setAttribute("href", player?.muted ? "#muted" : "#volume");
+  $("now-level").disabled = !known || !can.volume;
+  if (!volumeHeld) {
+    $("now-level").value = known ? player.volume_pct : 0;
+    text("now-level-label", known ? `${player.volume_pct}%` : "—");
+  }
+  // Redraw stations only when something changed, so keyboard focus survives polling.
+  const stations = music?.stations || [],
+    key = JSON.stringify([online, musicBusy, active && player.title, stations.length]);
+  if (key === stationsKey) return;
+  const focused = document.activeElement?.dataset?.station;
+  stationsKey = key;
+  $("stations").innerHTML = stations
+    .map((s) => {
+      const on = active && player.title === s.name;
+      return `<button class="scene-card" data-station="${escapeHTML(s.key)}" aria-label="Play ${escapeHTML(s.name)}" ${online && !musicBusy ? "" : "disabled"}><span class="scene-art" data-palette="${escapeHTML(s.colors.join(","))}" aria-hidden="true">${on ? '<span class="last-used">On now</span>' : ""}</span><span class="scene-card-copy"><strong>${escapeHTML(s.name)}</strong><span>${escapeHTML(s.description)}</span></span></button>`;
+    })
+    .join("");
+  paintPalettes();
+  if (focused)
+    document.querySelector(`[data-station="${CSS.escape(focused)}"]`)?.focus();
+}
+async function refreshMusic() {
+  if (musicFetching) return;
+  musicFetching = true;
+  try {
+    const r = await fetch("/api/music", { cache: "no-store" });
+    if (!r.ok) throw new Error("Music status unavailable");
+    music = await r.json();
+  } catch {
+    // Don't leave a stale "playing" card up when the dashboard can't be reached.
+    music = { connected: false, players: [], stations: music?.stations || [] };
+  } finally {
+    musicFetching = false;
+    renderMusic();
+  }
+}
+async function musicCommand(action, extra = {}, message = "") {
+  const player = selectedPlayer();
+  if (musicBusy || !player) return;
+  musicBusy = true;
+  renderMusic();
+  try {
+    const r = await fetch("/api/music", {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        "X-Dashboard-Request": "1",
+      },
+      body: JSON.stringify({ entity_id: player.entity_id, action, ...extra }),
+    });
+    if (!r.ok) {
+      const data = await r.json().catch(() => ({}));
+      throw new Error(
+        typeof data.detail === "string"
+          ? data.detail
+          : "Could not control the speaker.",
+      );
+    }
+    if (message) toast(message);
+  } catch (error) {
+    toast(error.message || "Could not control the speaker.");
+  } finally {
+    musicBusy = false;
+    await refreshMusic();
+    // The speaker reports its new state a moment after accepting a command.
+    setTimeout(refreshMusic, 1200);
+  }
+}
+$("page-music").addEventListener("click", (e) => {
+  const control = e.target.closest("[data-music]"),
+    card = e.target.closest("[data-station]");
+  if (control && !control.disabled) musicCommand(control.dataset.music);
+  else if (card && !card.disabled) {
+    const picked = music.stations.find((s) => s.key === card.dataset.station);
+    musicCommand("station", { station_id: picked.key }, `Playing ${picked.name}.`);
+  }
+});
+$("now-level").addEventListener("input", (e) => {
+  volumeHeld = true;
+  text("now-level-label", `${e.target.value}%`);
+});
+$("now-level").addEventListener("change", async (e) => {
+  await musicCommand("volume", { volume_pct: Number(e.target.value) });
+  volumeHeld = false;
+});
+$("music-player").addEventListener("change", (e) => {
+  musicPlayer = e.target.value;
+  renderMusic();
+});
+$("now-image").addEventListener("load", (e) => (e.target.hidden = false));
+$("now-image").addEventListener("error", (e) => (e.target.hidden = true));
+setInterval(() => {
+  if (!$("page-music").hidden && !document.hidden) refreshMusic();
+}, 3000);
 refresh();
 setInterval(refresh, 5000);

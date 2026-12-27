@@ -17,11 +17,12 @@ from urllib.parse import urlparse, urlunparse
 import httpx
 import psutil
 from fastapi import FastAPI, HTTPException, Request
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from zeroconf import IPVersion, ServiceInfo, ServiceStateChange, NonUniqueNameException
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
+from . import music
 from .scenes import BY_KEY, summarize_scenes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -181,7 +182,7 @@ class Monitor:
             r.raise_for_status()
             states = r.json()
             return {'connected': True, 'reason': None, 'lights': summarize_lights(states),
-                    'scenes': summarize_scenes(states), 'url': HA_URL}
+                    'scenes': summarize_scenes(states), 'players': music.summarize_players(states), 'url': HA_URL}
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             return {'connected': False, 'reason': 'unreachable', 'lights': [], 'url': HA_URL}
 
@@ -454,6 +455,65 @@ async def command_light(command: LightCommand):
         raise HTTPException(502, 'Home Assistant could not complete the command.') from None
     await monitor.sample()
     return {'ok': True}
+
+class MusicCommand(BaseModel):
+    entity_id: str = Field(pattern=r'^media_player\.[a-z0-9_]+$')
+    action: str = Field(pattern=r'^(play|pause|stop|next|previous|volume|mute|unmute|station)$')
+    volume_pct: int | None = Field(default=None, ge=0, le=100)
+    station_id: str | None = Field(default=None, pattern=r'^[a-z][a-z0-9_]{0,40}$')
+
+@app.get('/api/music')
+async def music_status():
+    # Read live rather than from the 10-second snapshot, so controls feel current.
+    ha = await monitor.ha_states()
+    return {'connected': ha['connected'], 'reason': ha['reason'],
+            'players': ha.get('players', []), 'stations': music.public_stations()}
+
+@app.post('/api/music')
+async def command_music(command: MusicCommand):
+    if command.action == 'volume' and command.volume_pct is None:
+        raise HTTPException(422, 'Choose a volume.')
+    if command.action == 'station' and command.station_id not in music.BY_KEY:
+        raise HTTPException(404, 'Station not found.')
+    ha = await monitor.ha_states()
+    if not ha['connected']:
+        raise HTTPException(409, 'Connect Home Assistant before playing music.')
+    player = next((p for p in ha.get('players', []) if p['entity_id'] == command.entity_id), None)
+    if not player:
+        raise HTTPException(404, 'Speaker not found in Home Assistant.')
+    if player['state'] == 'unavailable':
+        raise HTTPException(409, 'This speaker is offline.')
+    service, payload = music.service_call(command.action, command.entity_id, command.volume_pct, command.station_id)
+    try:
+        # HA looks the station up online before it answers, so allow more than the default 4 s.
+        r = await monitor.client.post(monitor.ha_endpoint() + '/api/services/media_player/' + service,
+            headers={'Authorization': f'Bearer {HA_TOKEN}'}, json=payload, timeout=20)
+        r.raise_for_status()
+    except httpx.HTTPError:
+        raise HTTPException(502, 'Home Assistant could not control the speaker.') from None
+    return {'ok': True}
+
+@app.get('/api/music/art/{entity_id}')
+async def music_art(entity_id: str):
+    """Pass artwork through from HA, so the browser never sees HA's address or token."""
+    if not re.fullmatch(r'media_player\.[a-z0-9_]+', entity_id) or not HA_TOKEN:
+        raise HTTPException(404, 'No artwork.')
+    headers = {'Authorization': f'Bearer {HA_TOKEN}'}
+    try:
+        r = await monitor.client.get(f'{monitor.ha_endpoint()}/api/states/{entity_id}', headers=headers)
+        r.raise_for_status()
+        state = r.json()
+        path = music.art_path(state) if music.is_speaker(state) else None
+        if not path:
+            raise HTTPException(404, 'No artwork.')
+        image = await monitor.client.get(monitor.ha_endpoint() + path, headers=headers)
+        image.raise_for_status()
+    except (httpx.HTTPError, ValueError):
+        raise HTTPException(404, 'No artwork.') from None
+    kind = image.headers.get('content-type', '').split(';')[0].strip().lower()
+    if kind not in ('image/jpeg', 'image/png', 'image/webp', 'image/gif') or len(image.content) > 5_000_000:
+        raise HTTPException(404, 'No artwork.')
+    return Response(image.content, media_type=kind)
 
 @app.get('/')
 async def index():
