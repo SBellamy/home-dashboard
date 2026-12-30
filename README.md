@@ -8,8 +8,8 @@ Built with Python, FastAPI, and a small HTML/CSS/JS frontend. Home Assistant han
 
 - Gateway, HTTPS internet, and DNS checks every 10 seconds.
 - CPU, memory, storage, uptime, and active network interfaces.
-- Local Matter discovery, deduplicated across controllers.
-- Connection-change history while the app runs.
+- Local Matter discovery, deduplicated across controllers, showing whether Home Assistant can control each bulb.
+- Connection-change history that survives restarts.
 - A dedicated Lights page with power, brightness, color, and white-temperature controls.
 - Twenty persistent Home Assistant scenes, with Everyday / Colors / Color mixes filters. Overview shortcuts activate the same scenes.
 - A Music page for speakers in Home Assistant: now playing with artwork, play/pause, skip, stop, volume, and a few radio stations.
@@ -25,6 +25,7 @@ python3 -m venv .venv
 cp config.example.json config.local.json
 cp .env.example .env
 chmod 600 .env
+mkdir -p data/dashboard
 bash scripts/run.sh
 ```
 
@@ -33,21 +34,21 @@ Open <http://127.0.0.1:8090/>. Linux multicast access is needed for discovery; t
 Optional bulb entries in `config.local.json`:
 
 ```json
-{"name":"Desk lamp","model":"Matter bulb","hostname":"example.local","ipv4":"10.0.0.100"}
+{"name":"Desk lamp","model":"Matter bulb","hostname":"example.local","ipv4":"10.0.0.100","entity_id":"light.desk_lamp"}
 ```
 
-`ipv4` is a manually recorded address, clearly labeled as last known. Matter discovery uses current advertisements. Keep real device addresses and room names in the ignored local config.
+`entity_id` links the bulb to its Home Assistant light; without it, the names must match. `ipv4` is a manually recorded address, clearly labeled as last known. Matter discovery uses current advertisements. Keep real device addresses and room names in the ignored local config.
 
 ## Docker
 
-Create the two local config files as above, then:
+Create the two local config files and `data/dashboard/` as above, then start it. If the folder is missing, Docker creates it as root and the dashboard can't write to it.
 
 ```bash
 docker compose up -d --build
 docker compose logs --tail 30
 ```
 
-The Linux host network is needed for multicast discovery. The web server binds to loopback, runs as a non-root user with dropped capabilities, and has no Docker socket or router credentials. Docker starts it again after reboot.
+The Linux host network is needed for multicast discovery. The web server binds to loopback by default, runs as a non-root user with dropped capabilities, and has no Docker socket or router credentials. Docker starts it again after reboot.
 
 The Mini metrics use host-visible `/proc` and network interfaces. The disk reading is for the filesystem containing the app. This is a Linux host deployment, not portable host monitoring across Docker Desktop's VM boundary.
 
@@ -55,18 +56,18 @@ Stop with `docker compose down`. Local config and Home Assistant's VM disk remai
 
 ### LAN address without a port
 
-On this Mini, run `docker compose -f compose.yaml -f compose.lan.yaml up -d` to add Caddy on port 80. Open <http://ratnest.local/>. The proxy binds only to loopback and the Mini's configured LAN IPv4 address, preserves the dashboard's host/origin checks, and restarts with Docker. Set `DASHBOARD_ADVERTISE_IPV4` and allow `ratnest.local` in `DASHBOARD_ALLOWED_HOSTS` in `.env` before using this setup on another machine. Port 80 must be free.
+On this Mini, run `docker compose -f compose.yaml -f compose.lan.yaml up -d` to add Caddy on port 80. Open <http://ratnest.local/>. The proxy binds only to loopback and the Mini's configured LAN IPv4 address, preserves the dashboard's host/origin checks, and restarts with Docker. To use this setup on another machine, first set `DASHBOARD_MDNS_NAME=ratnest` and `DASHBOARD_ADVERTISE_IPV4` in `.env`, and add `ratnest.local` to `DASHBOARD_ALLOWED_HOSTS`. Port 80 must be free.
 
 HTTPS is deferred. A `.local` name needs a locally trusted certificate; Let's Encrypt would need a domain we own. The dashboard remains LAN-only. To remove the proxy, run `docker compose -f compose.yaml -f compose.lan.yaml stop proxy` and `docker compose -f compose.yaml -f compose.lan.yaml rm -f proxy`; the original port 8090 still works.
 
 ## Connect Home Assistant
 
-1. Set up [Home Assistant OS in a KVM VM](https://www.home-assistant.io/installation/linux/). See [VM setup](docs/home-assistant.md).
+1. Set up [Home Assistant OS in a KVM VM](https://www.home-assistant.io/installation/linux/). See [VM setup](docs/home-assistant.md), which also covers autostart, clean shutdown and backups.
 2. In the iPhone Companion app, share each bulb from Apple Home using the [existing Matter device flow](https://www.home-assistant.io/integrations/matter/#sharing-a-device-from-another-platform-with-home-assistant).
 3. Create a long-lived token in your Home Assistant profile. Put its URL and token in the ignored `.env` as `HA_URL` and `HA_TOKEN`. The token stays on the backend; don't paste it into Git or chat.
 4. Restart the dashboard (`docker compose up -d --force-recreate` for Docker). Lights then come from Home Assistant, with their actual entity names and state.
 
-Docker doesn't include the host's `.local` name resolver. For a local HTTP Home Assistant URL, optionally set `HA_MDNS_SERVER` to the exact server hostname advertised by that instance's `_home-assistant._tcp` record. The backend then follows that selected server's private IPv4 address and advertised port. It never chooses another instance automatically. HTTPS keeps the original hostname so TLS verification stays intact. Alternatively use a reserved LAN IP in `HA_URL`.
+Docker doesn't include the host's `.local` name resolver. For a local HTTP Home Assistant URL, optionally set `HA_MDNS_SERVER` to the exact server hostname advertised by that instance's `_home-assistant._tcp` record. The backend then follows that selected server's private IPv4 address and advertised port. It never chooses another instance automatically. HTTPS keeps the original hostname so TLS verification stays intact. If Home Assistant runs in the VM on this machine, use its reserved LAN IP in `HA_URL` instead; clean shutdown depends on it.
 
 ## Lighting scenes
 
@@ -88,9 +89,13 @@ Radio stations are listed in `app/music.py` by Radio Browser ID and play through
 
 Google Home controls the lights through Home Assistant, using the third-party [Home-Assistant-Matter-Hub](https://github.com/RiDDiX/home-assistant-matter-hub) add-on. Its bridge lists the four lights and 20 scenes by exact entity ID, so a new light or scene must be added to the bridge in the add-on's page before Google sees it. Pair it by adding a Matter device in the Google Home app with the code shown there.
 
-Scenes appear as switches: say "turn on Cyberpunk". Say "the lights" rather than "everything", because "turn on everything" could run every scene. Voice control needs the Mini and Home Assistant running.
+Scenes appear as switches: say "turn on Cyberpunk". Google knows two by other names: Nightlight is "Night mode" and Daylight is "Daytime". Keep "light" out of scene names in the bridge, or "turn on the lights" can run them too. Say "the lights" rather than "everything", because "turn on everything" could run every scene. Voice control needs the Mini and Home Assistant running.
 
 The add-on has full Home Assistant API access. Keep its automatic updates and local access off, and don't add plugins. To remove voice control, uninstall the add-on; nothing else depends on it.
+
+## Connection checks and history
+
+The gateway, internet and DNS checks run every `probe_interval_seconds`. A check is reported as failed only after `failures_before_alert` misses in a row (default 3). Until then the card shows "Retrying" with the reason. Failure events record why the check failed (timed out, refused, HTTP status) and how long the outage lasted. They are saved to `data/dashboard/events.json`, so a restart keeps them. Every individual miss, including ones below the threshold, is appended to `data/dashboard/probe-misses.jsonl`, which rotates at about 1 MB. Use that file to line up short blips with router or Wi-Fi logs.
 
 ## Checks
 
@@ -100,13 +105,13 @@ The add-on has full Home Assistant API access. Keep its automatic updates and lo
 node --check app/static/app.js
 ```
 
-Tests cover command restrictions, cross-origin requests and DNS rebinding, stale readings, duplicate Matter advertisements, privacy of API responses, and internet checks returning unexpected content. Live checks and browser review are separate from these mocked integration tests.
+Tests cover command restrictions, cross-origin requests and DNS rebinding, stale readings, duplicate Matter advertisements, privacy of API responses, internet checks returning unexpected content, outage history, scenes, and music controls. Live checks and browser review are separate from these mocked integration tests.
 
 ## Boundaries and next steps
 
 - Bound to this computer by default. This home's local configuration enables LAN access at `http://ratnest.local/` through Caddy, with port 8090 still available. There is no dashboard login yet; use a trusted home LAN and don't port-forward it. Add authentication/TLS before broader access.
 - The local hostname is announced by the running dashboard. Devices must support mDNS and be on the same LAN; guest Wi-Fi or isolated/VLAN networks may not resolve it. The advertised Mini address should be reserved in DHCP before relying on it long term.
-- Network history is in memory, bounded to 360 samples. No invented 24-hour uptime numbers.
+- Response times are kept in memory, bounded to 360 samples (about an hour). Connection events are saved to disk. No invented 24-hour uptime numbers.
 - Internet checks make a small HTTPS request to Google's connectivity endpoint; DNS checks resolve `example.com`.
 - The gateway check only verifies its HTTP response. It doesn't scrape or store an admin login.
 - mDNS is discovery, not a device inventory or a reliable presence/security system.
@@ -118,16 +123,9 @@ Home Assistant's [REST API](https://developers.home-assistant.io/docs/api/rest/)
 ## Ideas for later
 
 - More lights and a TV/desk LED strip.
-- Sonos Era 100. It should appear on the Music page once it is in Home Assistant.
+- Fish tank: water temperature, heater cutoff, light schedule and phone alerts through Home Assistant, plus a dashboard card.
 - Spotify playlists on the Music page, through Home Assistant's Spotify integration.
 - Light + music routines: Evening, Party, morning, bedtime.
 - Physical remote/button for scenes and All Off.
 - Presence sensor for automatic lighting.
 - Energy-monitoring plug to show the Mini's actual power use.
-- Reuse a tablet as a wall dashboard.
-
-Rough order: Sonos + strip, then a remote, then sensors. Check compatibility before buying; Zigbee gear would need an adapter. HTTPS can follow once we choose a domain or local certificate setup.
-
-## Connection checks and history
-
-The gateway, internet and DNS checks run every `probe_interval_seconds`. A check is reported as failed only after `failures_before_alert` misses in a row (default 3). Until then the card shows "Retrying" with the reason. Failure events record why the check failed (timed out, refused, HTTP status) and how long the outage lasted. They are saved to `data/dashboard/events.json`, so a restart keeps them. Every individual miss, including ones below the threshold, is appended to `data/dashboard/probe-misses.jsonl`, which rotates at about 1 MB. Use that file to line up short blips with router or Wi-Fi logs. Create `data/dashboard/` before the first `docker compose up`. Otherwise Docker creates it as root and the dashboard can't write to it.
