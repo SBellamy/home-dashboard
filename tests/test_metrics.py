@@ -163,3 +163,9 @@ def test_grafana_dashboards_only_use_metrics_the_app_exports():
     for path in dashboards:
         json.loads(path.read_text())
         assert set(re.findall(r'\bhome_[a-z_]+', path.read_text())) <= exported, path.name
+
+
+def test_history_links_open_real_dashboards():
+    page = (ROOT / 'app/static/index.html').read_text()
+    uids = {json.loads(p.read_text())['uid'] for p in (ROOT / 'monitoring/grafana/dashboards').glob('*.json')}
+    assert set(re.findall(r'/grafana/d/([\w-]+)', page)) == uids

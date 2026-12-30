@@ -112,7 +112,7 @@ If the LAN proxy was already running, recreate it so it reads the new `Caddyfile
 docker compose -f compose.yaml -f compose.lan.yaml -f compose.metrics.yaml up -d --force-recreate proxy
 ```
 
-Open <http://ratnest.local/grafana/> and sign in as `admin` with the password in `data/metrics/grafana-admin-password`. That file only sets the first password; change it later in your Grafana profile. Without the LAN proxy, use <http://127.0.0.1:3000/grafana/> on the Mini.
+Open <http://ratnest.local/grafana/> and sign in as `admin` with the password in `data/metrics/grafana-admin-password`. That file only sets the first password; change it later in your Grafana profile. The dashboard links to it from the sidebar and the Network, Lights and Mini sections; the links appear only at `ratnest.local` and while Grafana is running. Without the LAN proxy, use <http://127.0.0.1:3000/grafana/> on the Mini.
 
 - **Network:** response times, missed checks, outages, and misses by minute of the hour and hour of the day, which shows failures that happen on a schedule.
 - **Lights and music:** brightness and color of each bulb over time with scene changes marked, hours on, scenes used, speaker state, and bulb connections.

@@ -1091,6 +1091,9 @@ footer {
     font-size: 11px;
     padding: 8px 10px;
   }
+  #page-network .heading-actions {
+    justify-content: flex-end;
+  }
   .device-panel .section-heading {
     align-items: flex-start;
   }

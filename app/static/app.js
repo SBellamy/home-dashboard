@@ -708,5 +708,15 @@ $("now-image").addEventListener("error", (e) => (e.target.hidden = true));
 setInterval(() => {
   if (!$("page-music").hidden && !document.hidden) refreshMusic();
 }, 3000);
+// Grafana is optional and only reachable through the LAN proxy, so its links
+// stay hidden unless it answers.
+fetch("/grafana/api/health")
+  .then((r) => {
+    if (r.ok)
+      document
+        .querySelectorAll("[data-history]")
+        .forEach((el) => (el.hidden = false));
+  })
+  .catch(() => {});
 refresh();
 setInterval(refresh, 5000);
