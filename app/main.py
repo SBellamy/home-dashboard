@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from zeroconf import IPVersion, ServiceInfo, ServiceStateChange, NonUniqueNameException
 from zeroconf.asyncio import AsyncServiceBrowser, AsyncServiceInfo, AsyncZeroconf
-from . import music
+from . import metrics, music
 from .scenes import BY_KEY, summarize_scenes
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -126,6 +126,7 @@ class Monitor:
         self.resolving = set()
         self.last = None
         self.snapshot = None
+        self.collected_at = None
         self.client = None
         self.azc = None
         self.browser = None
@@ -175,14 +176,17 @@ class Monitor:
     async def ha_states(self):
         if not HA_TOKEN:
             return {'connected': False, 'reason': 'setup', 'lights': [], 'url': HA_URL}
+        start = time.monotonic()
         try:
             r = await self.client.get(self.ha_endpoint() + '/api/states', headers={'Authorization': f'Bearer {HA_TOKEN}'})
+            elapsed = time.monotonic() - start
             if r.status_code in (401, 403):
                 return {'connected': False, 'reason': 'credentials', 'lights': [], 'url': HA_URL}
             r.raise_for_status()
             states = r.json()
             return {'connected': True, 'reason': None, 'lights': summarize_lights(states),
-                    'scenes': summarize_scenes(states), 'players': music.summarize_players(states), 'url': HA_URL}
+                    'scenes': summarize_scenes(states), 'players': music.summarize_players(states), 'url': HA_URL,
+                    'response_seconds': round(elapsed, 4)}
         except (httpx.HTTPError, ValueError, TypeError, KeyError):
             return {'connected': False, 'reason': 'unreachable', 'lights': [], 'url': HA_URL}
 
@@ -275,6 +279,7 @@ class Monitor:
             'interfaces': interfaces}
 
     async def sample(self):
+        start = time.monotonic()
         gateway, internet, dns, ha = await asyncio.gather(
             self.http_probe(CONFIG['gateway_url']),
             self.http_probe('https://www.gstatic.com/generate_204', 204), self.dns_probe(), self.ha_states())
@@ -289,7 +294,16 @@ class Monitor:
             'devices': self.devices(ha['lights'] if ha['connected'] else None), 'discovery_error': self.discovery_error,
             'gateway_url': CONFIG['gateway_url'],
             'history': list(self.history), 'events': list(self.events),
-            'interval_seconds': max(5, CONFIG.get('probe_interval_seconds', 10))}
+            'interval_seconds': max(5, CONFIG.get('probe_interval_seconds', 10)),
+            'collection_seconds': round(time.monotonic() - start, 3)}
+        self.collected_at = time.time()
+
+    def fresh_snapshot(self):
+        """The latest snapshot, or None if there isn't one or collection has stalled."""
+        if not self.snapshot:
+            return None
+        age = time.time() - datetime.fromisoformat(self.snapshot['updated_at']).timestamp()
+        return self.snapshot if age <= max(5, CONFIG.get('probe_interval_seconds', 10)) * 3 else None
 
     def debounce(self, raw):
         """Turn raw probe results into reported ones; record events on reported changes."""
@@ -301,6 +315,7 @@ class Monitor:
             else:
                 misses = self.misses[key] = self.misses.get(key, 0) + 1
                 record_miss(key, probe, misses)
+                metrics.record_miss(key, probe['detail'])
                 if misses < FAILS_BEFORE_ALERT and self.reported.get(key, True):
                     checks[key] = {**probe, 'ok': True, 'retrying': True,
                                    'detail': f"{probe['detail']}, retrying ({misses}/{FAILS_BEFORE_ALERT})"}
@@ -311,9 +326,12 @@ class Monitor:
                 event = {'time': now(), 'name': key.title(), 'ok': ok}
                 if ok:
                     since = self.down_since.pop(key, None)
+                    if since:
+                        metrics.OUTAGE_SECONDS.labels(key).inc(max(0, time.time() - since))
                     event['message'] = 'Connection restored' + (
                         f' after {describe_duration(time.time() - since)}' if since else '')
                 else:
+                    metrics.OUTAGES.labels(key).inc()
                     self.down_since[key] = time.time() - (misses - 1) * max(5, CONFIG.get('probe_interval_seconds', 10))
                     event['message'] = f"Check failed: {probe['detail']} ({misses} misses in a row)"
                     event['reason'] = probe['detail']
@@ -332,6 +350,7 @@ class Monitor:
                 # An unexpected collection failure must not leave a green stale snapshot.
                 log('Status collection failed:\n' + traceback.format_exc())
                 self.snapshot = None
+                metrics.COLLECTION_FAILURES.inc()
             await asyncio.sleep(max(5, CONFIG.get('probe_interval_seconds', 10)))
 
 monitor = Monitor()
@@ -386,6 +405,8 @@ async def local_boundary(request: Request, call_next):
         if request.headers.get('x-dashboard-request') != '1':
             return JSONResponse({'detail': 'Dashboard request header required'}, status_code=403)
     response = await call_next(request)
+    if request.method == 'POST':
+        metrics.record_command(request.url.path, response.status_code)
     response.headers['Cache-Control'] = 'no-store'
     response.headers['X-Content-Type-Options'] = 'nosniff'
     response.headers['Referrer-Policy'] = 'same-origin'
@@ -400,11 +421,14 @@ async def health():
 async def status():
     if not monitor.snapshot:
         raise HTTPException(503, 'Collecting network status. Try again shortly.')
-    snapshot = dict(monitor.snapshot)
-    age = time.time()-datetime.fromisoformat(snapshot['updated_at']).timestamp()
-    if age > max(5, CONFIG.get('probe_interval_seconds', 10))*3:
+    snapshot = monitor.fresh_snapshot()
+    if not snapshot:
         raise HTTPException(503, 'Status collection is stale.')
     return snapshot
+
+@app.get('/metrics')
+async def prometheus_metrics():
+    return Response(metrics.render(monitor.fresh_snapshot(), monitor.collected_at), media_type=metrics.CONTENT_TYPE)
 
 class LightCommand(BaseModel):
     entity_id: str = Field(pattern=r'^light\.[a-z0-9_]+$')
