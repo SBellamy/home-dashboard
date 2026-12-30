@@ -1,0 +1,4 @@
+# How the Prometheus health check signs in. The password itself stays in data/metrics.
+basic_auth:
+  username: grafana
+  password_file: /run/secrets/prometheus-password

@@ -6,7 +6,14 @@
 
 http://ratnest.local {
 	bind 127.0.0.1 {$DASHBOARD_LAN_IPV4}
-	reverse_proxy 127.0.0.1:8090
+	# Only answers while compose.metrics.yaml is running.
+	redir /grafana /grafana/
+	handle /grafana/* {
+		reverse_proxy 127.0.0.1:3000
+	}
+	handle {
+		reverse_proxy 127.0.0.1:8090
+	}
 }
 
 http:// {

@@ -1,0 +1,132 @@
+# Optional history: Prometheus stores the readings, Grafana draws them.
+# Run scripts/prepare-metrics.sh once, then:
+# docker compose -f compose.yaml -f compose.lan.yaml -f compose.metrics.yaml up -d
+# Everything here listens on loopback only. Caddy serves Grafana at /grafana/.
+x-hardening: &hardening
+  network_mode: host
+  restart: unless-stopped
+  read_only: true
+  cap_drop: [ALL]
+  security_opt: [no-new-privileges:true]
+
+services:
+  node-exporter:
+    <<: *hardening
+    image: prom/node-exporter:v1.13.1@sha256:7296504d4ada44b7d7ab4431e27e9f9900d8488f8d55842f4b12ae2704e16dfe
+    container_name: home-dashboard-node-exporter
+    command:
+      - --web.listen-address=127.0.0.1:9100
+      - --path.procfs=/host/proc
+      - --path.sysfs=/host/sys
+      - --path.rootfs=/host/root
+      - --collector.disable-defaults
+      - --collector.cpu
+      - --collector.diskstats
+      - --collector.diskstats.device-include=^(nvme\d+n\d+|sd[a-z])$$
+      - --collector.filesystem
+      - --collector.filesystem.mount-points-include=^/$$
+      - --collector.hwmon
+      - --collector.loadavg
+      - --collector.meminfo
+      - --collector.netdev
+      - --collector.netdev.device-exclude=^(lo|veth.*|docker.*|br-[0-9a-f]{12})$$
+      - --collector.pressure
+      - --collector.stat
+      - --collector.vmstat
+    volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      # Reading free space only needs some folder on the system disk, so this mounts
+      # an empty one instead of exposing every file on the Mini.
+      - ./data/metrics/disk-probe:/host/root:ro
+
+  prometheus:
+    <<: *hardening
+    image: prom/prometheus:v3.17.0@sha256:a6f2ddb4d32d78318cb4b13444db5bc15121785be19b74599ae1067a9a20761c
+    container_name: home-dashboard-prometheus
+    user: "1000:1000"
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --web.listen-address=127.0.0.1:9090
+      # Loopback doesn't keep out websites open in a browser on the Mini. The login stops one that
+      # points its own name at 127.0.0.1; the origin setting stops the rest (the default allows all).
+      - --web.config.file=/run/secrets/prometheus-web.yml
+      - --web.cors.origin=http://127\.0\.0\.1:9090
+      - --storage.tsdb.path=/prometheus
+      - --storage.tsdb.retention.time=1y
+      - --storage.tsdb.retention.size=10GB
+    volumes:
+      - ./monitoring/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+      - ./monitoring/prometheus-client.yml:/etc/prometheus/client.yml:ro
+      - ./data/metrics/prometheus:/prometheus
+      - type: bind
+        source: ./data/metrics/prometheus-web.yml
+        target: /run/secrets/prometheus-web.yml
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/metrics/prometheus-password
+        target: /run/secrets/prometheus-password
+        read_only: true
+        bind:
+          create_host_path: false
+    healthcheck:
+      test: [CMD, promtool, check, ready, "--url=http://127.0.0.1:9090", --http.config.file=/etc/prometheus/client.yml]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+
+  grafana:
+    <<: *hardening
+    image: grafana/grafana:13.4.1@sha256:5733544633c2af3000acf7cb689848aaa9a87f8562d15e3f27b3f0f1341263a7
+    container_name: home-dashboard-grafana
+    user: "1000:1000"
+    tmpfs:
+      - /tmp:size=64m
+    environment:
+      GF_SERVER_HTTP_ADDR: 127.0.0.1
+      GF_SERVER_HTTP_PORT: "3000"
+      GF_SERVER_ROOT_URL: http://ratnest.local/grafana/
+      GF_SERVER_SERVE_FROM_SUB_PATH: "true"
+      # Used the first time Grafana starts. Changing the file later has no effect.
+      GF_SECURITY_ADMIN_PASSWORD__FILE: /run/secrets/grafana-admin-password
+      GF_DASHBOARDS_DEFAULT_HOME_DASHBOARD_PATH: /etc/grafana/dashboards/network.json
+      GF_LOG_MODE: console
+      # Keep it on this network: no usage reports, update checks, avatars or shared snapshots.
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+      GF_ANALYTICS_FEEDBACK_LINKS_ENABLED: "false"
+      GF_SECURITY_DISABLE_GRAVATAR: "true"
+      GF_SNAPSHOTS_EXTERNAL_ENABLED: "false"
+      GF_NEWS_NEWS_FEED_ENABLED: "false"
+      GF_PLUGINS_PREINSTALL_DISABLED: "true"
+      # Grafana's own statistics need no login, and Caddy would show them to the whole network.
+      GF_METRICS_ENABLED: "false"
+    volumes:
+      - ./monitoring/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./monitoring/grafana/dashboards:/etc/grafana/dashboards:ro
+      - ./data/metrics/grafana:/var/lib/grafana
+      # Without this file Grafana would start with the login admin / admin, so refuse to start
+      # instead of letting Docker create an empty folder in its place.
+      - type: bind
+        source: ./data/metrics/grafana-admin-password
+        target: /run/secrets/grafana-admin-password
+        read_only: true
+        bind:
+          create_host_path: false
+      - type: bind
+        source: ./data/metrics/prometheus-password
+        target: /run/secrets/prometheus-password
+        read_only: true
+        bind:
+          create_host_path: false
+    depends_on:
+      prometheus:
+        condition: service_healthy
+    healthcheck:
+      test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/grafana/api/health"]
+      interval: 30s
+      timeout: 5s
+      retries: 3

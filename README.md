@@ -97,6 +97,35 @@ The add-on has full Home Assistant API access. Keep its automatic updates and lo
 
 The gateway, internet and DNS checks run every `probe_interval_seconds`. A check is reported as failed only after `failures_before_alert` misses in a row (default 3). Until then the card shows "Retrying" with the reason. Failure events record why the check failed (timed out, refused, HTTP status) and how long the outage lasted. They are saved to `data/dashboard/events.json`, so a restart keeps them. Every individual miss, including ones below the threshold, is appended to `data/dashboard/probe-misses.jsonl`, which rotates at about 1 MB. Use that file to line up short blips with router or Wi-Fi logs.
 
+## History in Prometheus and Grafana
+
+Optional. The dashboard page keeps about an hour of response times. This keeps up to a year of readings and graphs them in Grafana.
+
+```bash
+bash scripts/prepare-metrics.sh
+docker compose -f compose.yaml -f compose.lan.yaml -f compose.metrics.yaml up -d --build
+```
+
+If the LAN proxy was already running, recreate it so it reads the new `Caddyfile`; until then `/grafana/` returns 404:
+
+```bash
+docker compose -f compose.yaml -f compose.lan.yaml -f compose.metrics.yaml up -d --force-recreate proxy
+```
+
+Open <http://ratnest.local/grafana/> and sign in as `admin` with the password in `data/metrics/grafana-admin-password`. That file only sets the first password; change it later in your Grafana profile. Without the LAN proxy, use <http://127.0.0.1:3000/grafana/> on the Mini.
+
+- **Network:** response times, missed checks, outages, and misses by minute of the hour and hour of the day, which shows failures that happen on a schedule.
+- **Lights and music:** brightness and color of each bulb over time with scene changes marked, hours on, scenes used, speaker state, and bulb connections.
+- **Mini:** CPU, memory, swap, disk, temperatures, network traffic, and the dashboard app's own health.
+
+The app publishes its readings at `/metrics` (`app/metrics.py`), and node_exporter adds the Mini's. Prometheus reads both every 10 seconds and keeps a year or 10 GB, whichever comes first, in `data/metrics/prometheus`. Unknown values are left out rather than stored as 0, so a gap means "no reading".
+
+Prometheus, node_exporter and Grafana listen on loopback only; Caddy passes `/grafana/` through. Prometheus has its own login, so a website open in a browser on the Mini can't read the history: user `grafana`, password in `data/metrics/prometheus-password`. Grafana uses it automatically. `/metrics` has the same kind of current readings as the dashboard page, so anyone on the LAN can read it. The history shows when people are home, so keep it on this network. Song titles are not stored. Grafana's usage reports, update checks and external snapshots are off.
+
+Dashboards are the JSON files in `monitoring/grafana/dashboards`; Grafana picks up edits to them within seconds. To change one in Grafana, save a copy, or export its JSON over the file.
+
+To stop only the history, run `docker compose -f compose.yaml -f compose.lan.yaml -f compose.metrics.yaml stop grafana prometheus node-exporter`. The readings stay in `data/metrics`.
+
 ## Checks
 
 ```bash
@@ -111,12 +140,12 @@ Tests cover command restrictions, cross-origin requests and DNS rebinding, stale
 
 - Bound to this computer by default. This home's local configuration enables LAN access at `http://ratnest.local/` through Caddy, with port 8090 still available. There is no dashboard login yet; use a trusted home LAN and don't port-forward it. Add authentication/TLS before broader access.
 - The local hostname is announced by the running dashboard. Devices must support mDNS and be on the same LAN; guest Wi-Fi or isolated/VLAN networks may not resolve it. The advertised Mini address should be reserved in DHCP before relying on it long term.
-- Response times are kept in memory, bounded to 360 samples (about an hour). Connection events are saved to disk. No invented 24-hour uptime numbers.
+- Response times are kept in memory, bounded to 360 samples (about an hour). Connection events are saved to disk. Longer history is in Grafana, if you run it. No invented 24-hour uptime numbers.
 - Internet checks make a small HTTPS request to Google's connectivity endpoint; DNS checks resolve `example.com`.
 - The gateway check only verifies its HTTP response. It doesn't scrape or store an admin login.
 - mDNS is discovery, not a device inventory or a reliable presence/security system.
 - HA tokens are currently loaded at startup. Rotate/revoke in Home Assistant and restart after editing `.env`.
-- Next: persistent network history and a supported router integration for traffic/device data. The four bulbs are paired and named.
+- Next: a supported router integration for traffic/device data. The four bulbs are paired and named.
 
 Home Assistant's [REST API](https://developers.home-assistant.io/docs/api/rest/) provides current state and service calls. This first version polls; an event subscription is a later improvement.
 

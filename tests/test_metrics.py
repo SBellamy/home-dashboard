@@ -1,10 +1,15 @@
+import json
 from datetime import datetime, timedelta, timezone
+from pathlib import Path
+import re
 from unittest.mock import AsyncMock
 
 from fastapi.testclient import TestClient
 import pytest
 
 from app import main, metrics
+
+ROOT = Path(__file__).resolve().parents[1]
 
 
 def light(entity_id, state, **extra):
@@ -149,3 +154,12 @@ def test_command_results_are_counted(client, monkeypatch):
     for result in ['failed', 'rejected']:
         assert find(after, 'home_commands_total', kind='light', result=result) \
             - find(before, 'home_commands_total', kind='light', result=result) == 1
+
+
+def test_grafana_dashboards_only_use_metrics_the_app_exports():
+    exported = set(re.findall(r'^# TYPE (\w+)', metrics.render(snapshot()).decode(), re.M))
+    dashboards = sorted((ROOT / 'monitoring/grafana/dashboards').glob('*.json'))
+    assert dashboards
+    for path in dashboards:
+        json.loads(path.read_text())
+        assert set(re.findall(r'\bhome_[a-z_]+', path.read_text())) <= exported, path.name
